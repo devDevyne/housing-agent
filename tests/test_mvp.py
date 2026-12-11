@@ -111,6 +111,52 @@ def test_missing_income_invalidates_unapproved_draft(tmp_path):
         agent.approve(draft["id"])
 
 
+def update_profile(agent, path, event_id, changes):
+    path.write_text(
+        json.dumps(
+            {
+                "id": event_id,
+                "type": "profile.updated",
+                "at": "2026-12-21T11:03:00+09:00",
+                "changes": changes,
+            }
+        )
+    )
+    return agent.replay(path, EXAMPLES / "profile.json", ReplayReviewer())
+
+
+def test_unavailable_savings_proof_is_silent_and_supersedes_draft(tmp_path):
+    agent = workflow.Workflow(tmp_path / "state.sqlite")
+    draft = agent.want_to_apply(propose(agent)["event_id"])
+    result = update_profile(
+        agent,
+        tmp_path / "savings-false.json",
+        "savings-proof-false",
+        {"savings_proof_available": False},
+    )
+    assert result["outcome"] == "silent"
+    assert result["agent_invoked"] is False
+    assert result["checks"]["incompatible"] == ["입주 전 청약저축 가입 증명 가능 여부"]
+    assert result["checks"]["missing"] == []
+    with pytest.raises(ValueError, match="이전 버전"):
+        agent.approve(draft["id"])
+
+
+def test_unknown_savings_proof_requires_clarification(tmp_path):
+    agent = workflow.Workflow(tmp_path / "state.sqlite")
+    propose(agent)
+    result = update_profile(
+        agent,
+        tmp_path / "savings-none.json",
+        "savings-proof-none",
+        {"savings_proof_available": None},
+    )
+    assert result["outcome"] == "clarify"
+    assert result["agent_invoked"] is False
+    assert result["checks"]["missing"] == ["입주 전 청약저축 가입 증명 가능 여부"]
+    assert result["checks"]["incompatible"] == []
+
+
 @pytest.mark.parametrize("explicit_model", [None, "cli-model"])
 def test_cli_loads_dotenv_before_selecting_model(tmp_path, monkeypatch, explicit_model):
     monkeypatch.chdir(tmp_path)
