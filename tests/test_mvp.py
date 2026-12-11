@@ -344,3 +344,120 @@ def test_before_open_to_closed_without_change_blocks_old_proposal(tmp_path):
     assert closed["evidence_pages"] == [15]
     with pytest.raises(ValueError, match="현재 유효한"):
         agent.want_to_apply(proposal["event_id"])
+
+
+def test_seven_scenario_walkthrough_and_export_traces_cli(
+    tmp_path, submission_server, monkeypatch, capsys
+):
+    port, receipts = submission_server
+    db_path = tmp_path / "state.sqlite"
+    agent = workflow.Workflow(db_path, port)
+
+    assert replay(agent, "01-published.json")["outcome"] == "silent"
+
+    e2 = replay(agent, "02-budget.json")
+    assert e2["outcome"] == "propose"
+    assert replay(agent, "02-budget.json")["outcome"] == "duplicate"
+    agent.want_to_apply(e2["event_id"])
+
+    e3 = replay(agent, "03-correction.json")
+    assert e3["outcome"] == "propose"
+    assert agent.trace(e2["event_id"])["draft"]["status"] == "superseded"
+    d3 = agent.want_to_apply(e3["event_id"])
+    assert agent.reject(d3["id"], "일정 재검토 필요")["status"] == "rejected"
+
+    assert replay(agent, "04-missing.json")["outcome"] == "clarify"
+
+    e5 = replay(agent, "05-income-restored.json")
+    assert e5["outcome"] == "propose"
+    d5 = agent.want_to_apply(e5["event_id"])
+    submitted = agent.approve(d5["id"])
+    assert submitted["status"] == "submitted"
+    assert submitted["receipt"].startswith("MOCK-")
+
+    e6 = replay(agent, "06-savings-unavailable.json")
+    assert e6["outcome"] == "silent"
+    assert e6["checks"]["incompatible"] == ["입주 전 청약저축 가입 증명 가능 여부"]
+
+    e7 = replay(agent, "07-after-close.json")
+    assert e7["outcome"] == "silent"
+    assert e7["application_window"] == "closed"
+    assert e7["evidence_pages"] == [15]
+
+    with closing(sqlite3.connect(receipts)) as db:
+        assert db.execute("SELECT receipt FROM receipts").fetchall() == [
+            (submitted["receipt"],)
+        ]
+
+    exported = agent.export_traces()
+    assert exported["trace_count"] == 7
+    assert exported["summary"] == {
+        "outcomes": {"clarify": 1, "propose": 3, "silent": 3},
+        "agent_invoked_count": 0,
+        "draft_statuses": {"rejected": 1, "submitted": 1, "superseded": 1},
+    }
+    by_id = {entry["event_id"]: entry for entry in exported["traces"]}
+    assert by_id["budget-increased"]["duplicate_count"] == 1
+    assert all(
+        "applicant_alias" not in entry["input"]["effective_profile"]
+        for entry in exported["traces"]
+    )
+
+    out_dir = tmp_path / "export-out"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "housing-agent",
+            "--db",
+            str(db_path),
+            "export-traces",
+            "--out",
+            str(out_dir),
+        ],
+    )
+    assert cli.main() == 0
+    cli_result = json.loads(capsys.readouterr().out)
+    assert cli_result["trace_count"] == 7
+    assert Path(cli_result["json_path"]).name == "traces.json"
+    assert Path(cli_result["markdown_path"]).name == "traces.md"
+
+    traces_json = json.loads((out_dir / "traces.json").read_text(encoding="utf-8"))
+    assert traces_json["trace_count"] == 7
+    assert len(traces_json["traces"]) == 7
+
+    md_text = (out_dir / "traces.md").read_text(encoding="utf-8")
+    for event_id in (
+        "published-v1",
+        "budget-increased",
+        "correction-v2",
+        "income-unknown",
+        "income-restored",
+        "savings-proof-unavailable",
+        "after-close",
+    ):
+        assert event_id in md_text
+    assert submitted["receipt"] in md_text
+    assert "일정 재검토 필요" in md_text
+
+
+def test_export_traces_empty_db(tmp_path):
+    agent = workflow.Workflow(tmp_path / "empty.sqlite")
+    out_dir = tmp_path / "empty-out"
+    result = agent.export_traces(out_dir)
+    assert result["trace_count"] == 0
+    assert result["summary"] == {
+        "outcomes": {},
+        "agent_invoked_count": 0,
+        "draft_statuses": {},
+    }
+    assert json.loads((out_dir / "traces.json").read_text(encoding="utf-8")) == {
+        "trace_count": 0,
+        "summary": result["summary"],
+        "traces": [],
+    }
+    assert "저장된 실행 기록이 없습니다." in (out_dir / "traces.md").read_text(
+        encoding="utf-8"
+    )
+

@@ -40,6 +40,15 @@ def parser():
         child.add_argument("id")
         if cmd == "reject":
             child.add_argument("--reason", required=True)
+    export_cmd = commands.add_parser(
+        "export-traces", help="저장된 실행 기록을 제출용 JSON·Markdown으로 내보내기"
+    )
+    export_cmd.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="traces.json과 traces.md를 저장할 디렉터리 (미지정 시 JSON 출력)",
+    )
     server = commands.add_parser("serve-mock", help="루프백에서만 모의 접수 서버 실행")
     server.add_argument(
         "--receipts", type=Path, default=Path(".housing-receipts.sqlite")
@@ -66,6 +75,8 @@ def main():
             result = workflow.approve(args.id)
         elif args.command == "reject":
             result = workflow.reject(args.id, args.reason)
+        elif args.command == "export-traces":
+            result = workflow.export_traces(args.out)
         else:
             result = workflow.trace(args.id)
         print(json.dumps(result, indent=2, ensure_ascii=False))

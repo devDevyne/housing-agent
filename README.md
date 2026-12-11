@@ -68,16 +68,49 @@ uv run housing-agent --db .openrouter.sqlite replay examples/events/02-budget.js
 uv run housing-agent --db .openrouter.sqlite trace budget-increased
 ```
 
+### LangSmith 선택 연동
+
+실모델(`--offline` 제외) 호출의 단계별 실행 기록을 LangSmith에 함께 남기려면 `.env` 또는 셸 환경 변수에 아래 값을 추가합니다.
+
+```dotenv
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=<LangSmith API 키>
+LANGSMITH_PROJECT=housing-agent
+```
+
+`--offline` 실행에서는 모델을 호출하지 않으므로 외부 트레이싱 전송 없이 로컬 SQLite에만 실행 기록을 저장합니다.
+
 ## 실행 사례
+
+7개 예제 이벤트(`01`~`07`)로 핵심 판단·승인·거절·마감 흐름을 재현하고 `export-traces`로 제출용 JSON·Markdown 아티팩트를 생성할 수 있습니다.
+
+```sh
+uv run housing-agent --db .demo.sqlite replay examples/events/01-published.json --offline
+uv run housing-agent --db .demo.sqlite replay examples/events/02-budget.json --offline
+uv run housing-agent --db .demo.sqlite replay examples/events/02-budget.json --offline
+uv run housing-agent --db .demo.sqlite apply budget-increased
+uv run housing-agent --db .demo.sqlite replay examples/events/03-correction.json --offline
+uv run housing-agent --db .demo.sqlite apply correction-v2
+uv run housing-agent --db .demo.sqlite reject <v2_신청서_ID> --reason "일정 재검토 필요"
+uv run housing-agent --db .demo.sqlite replay examples/events/04-missing.json --offline
+uv run housing-agent --db .demo.sqlite replay examples/events/05-income-restored.json --offline
+uv run housing-agent --db .demo.sqlite apply income-restored
+uv run housing-agent --db .demo.sqlite approve <소득복구_신청서_ID>
+uv run housing-agent --db .demo.sqlite replay examples/events/06-savings-unavailable.json --offline
+uv run housing-agent --db .demo.sqlite replay examples/events/07-after-close.json --offline
+uv run housing-agent --db .demo.sqlite export-traces --out tmp/traces
+```
 
 | 사례 | 검증 방법 |
 | --- | --- |
-| 개인화 | 첫 공고의 `silent`와 보증금 상한 변경 후 `propose`를 비교합니다. |
-| 중복 이벤트 | 같은 공고 또는 프로필 이벤트를 다시 재생하면 `duplicate`가 반환됩니다. |
-| 정정 후 재승인 | 신청서를 만든 직후 `03-correction.json`을 재생합니다. 기존 초안의 승인은 거부됩니다. `apply correction-v2`로 새 초안을 생성합니다. |
-| 정보 부족 | 제안을 받은 상태에서 `04-missing.json`을 재생하면 월평균소득 확인이 필요한 것으로 표시됩니다. |
-| 거절 | 접수 전에 `reject <신청서_ID> --reason "신청 보류"`를 실행합니다. 이 신청서는 접수할 수 없습니다. |
-| 접수 재시도 | 동일한 신청서 ID를 반복 승인하면 모의 접수번호가 하나로 유지됩니다. |
+| 개인화 (`01` → `02`) | 첫 공고의 `silent`와 보증금 상한 변경 후 `propose`를 비교합니다. |
+| 중복 이벤트 (`02` 반복) | 같은 공고 또는 프로필 이벤트를 다시 재생하면 `duplicate`가 반환됩니다. |
+| 정정 후 거절 (`03`) | 신청서를 만든 직후 `03-correction.json`을 재생하면 기존 초안이 무효화되고, 새 초안을 `reject`하면 접수번호가 발급되지 않습니다. |
+| 정보 부족 (`04`) | 제안을 받은 상태에서 `04-missing.json`을 재생하면 월평균소득 확인 필요(`clarify`)로 보류합니다. |
+| 복구 후 모의 접수 (`05`) | `05-income-restored.json`으로 소득 복구 시 재제안 후 `apply`/`approve`로 `MOCK-` 접수번호를 확인합니다. |
+| 자격 미달 (`06`) | `06-savings-unavailable.json`에서 청약저축 증명 불가(`silent`)를 확인합니다. |
+| 마감 경과 (`07`) | `07-after-close.json`에서 내용 변경 없이 마감 시각 통과 시 `window_changed`로 `silent` 전환을 확인합니다. |
+| 실행 기록 내보내기 | `export-traces --out tmp/traces`로 `traces.json`과 요약 `traces.md`를 한 번에 생성합니다. |
 
 ```sh
 uv run pytest -q
