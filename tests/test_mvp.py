@@ -247,3 +247,100 @@ def test_deepagents_graph_calls_real_read_tools_with_scripted_model(
         == pages
     )
     assert "applicant_alias" not in json.dumps(report["trace"])
+
+
+OPENS_AT = "2026-12-21T10:00:00+09:00"
+CLOSES_AT = "2026-12-23T16:00:00+09:00"
+AFTER_CLOSE = "2026-12-23T16:01:00+09:00"
+
+
+def replay_event(agent, tmp_path, event):
+    if event.get("notice"):
+        event["notice"] = str(EXAMPLES / "notice" / event["notice"])
+    path = tmp_path / f"{event['id']}.json"
+    path.write_text(json.dumps(event))
+    return agent.replay(path, EXAMPLES / "profile.json", ReplayReviewer())
+
+
+def publish(agent, tmp_path, event_id, at):
+    return replay_event(
+        agent,
+        tmp_path,
+        {"id": event_id, "type": "notice.published", "at": at, "notice": "original.json"},
+    )
+
+
+def raise_budget(agent, tmp_path, event_id, at):
+    return replay_event(
+        agent,
+        tmp_path,
+        {
+            "id": event_id,
+            "type": "profile.updated",
+            "at": at,
+            "changes": {"max_deposit_won": 50_000_000},
+        },
+    )
+
+
+def propose_before_open(agent, tmp_path):
+    assert publish(agent, tmp_path, "pre-published", "2026-12-20T09:00:00+09:00")[
+        "application_window"
+    ] == "before_open"
+    proposal = raise_budget(agent, tmp_path, "pre-budget", "2026-12-20T09:01:00+09:00")
+    assert proposal["outcome"] == "propose"
+    assert proposal["application_window"] == "before_open"
+    assert proposal["can_approve_now"] is False
+    assert "2026-12-21 10:00 (KST)" in proposal["reason"]
+    return proposal
+
+
+def test_pre_open_draft_is_preserved_and_approvable_from_opens_at(
+    tmp_path, submission_server
+):
+    port, receipts = submission_server
+    agent = workflow.Workflow(tmp_path / "state.sqlite", port)
+    proposal = propose_before_open(agent, tmp_path)
+    draft = agent.want_to_apply(proposal["event_id"])
+    with pytest.raises(ValueError, match=r"접수 시작 전.*2026-12-21 10:00"):
+        agent.approve(draft["id"])
+    assert agent.trace(draft["event_id"])["draft"]["status"] == "awaiting_approval"
+    with closing(sqlite3.connect(receipts)) as db:
+        assert db.execute("SELECT COUNT(*) FROM receipts").fetchone() == (0,)
+
+    opened = publish(agent, tmp_path, "republished-at-open", OPENS_AT)
+    assert opened["outcome"] == "unchanged"
+    assert opened["previous_event_id"] == proposal["event_id"]
+    assert opened["application_window"] == "open"
+    assert opened["can_approve_now"] is True
+
+    still_open = raise_budget(agent, tmp_path, "budget-at-close", CLOSES_AT)
+    assert still_open["outcome"] == "unchanged"
+    assert still_open["application_window"] == "open"
+
+    final = agent.approve(draft["id"])
+    assert final["receipt"].startswith("MOCK-")
+
+
+def test_open_to_closed_without_change_supersedes_draft(tmp_path):
+    agent = workflow.Workflow(tmp_path / "state.sqlite")
+    draft = agent.want_to_apply(propose(agent)["event_id"])
+    closed = publish(agent, tmp_path, "republished-after-close", AFTER_CLOSE)
+    assert closed["outcome"] == "silent"
+    assert closed["application_window"] == "closed"
+    assert closed["agent_invoked"] is False
+    assert closed["evidence_pages"] == [15]
+    with pytest.raises(ValueError, match="이전 버전"):
+        agent.approve(draft["id"])
+
+
+def test_before_open_to_closed_without_change_blocks_old_proposal(tmp_path):
+    agent = workflow.Workflow(tmp_path / "state.sqlite")
+    proposal = propose_before_open(agent, tmp_path)
+    closed = raise_budget(agent, tmp_path, "budget-after-close", AFTER_CLOSE)
+    assert closed["outcome"] == "silent"
+    assert closed["application_window"] == "closed"
+    assert closed["agent_invoked"] is False
+    assert closed["evidence_pages"] == [15]
+    with pytest.raises(ValueError, match="현재 유효한"):
+        agent.want_to_apply(proposal["event_id"])
