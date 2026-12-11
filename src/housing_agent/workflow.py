@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from housing_agent.domain import Event, Notice, Profile
+from housing_agent.domain import KST, Event, Notice, NoticeFacts, Profile
 from housing_agent.mock_server import submit
 from housing_agent.review import decide
 
@@ -94,11 +94,12 @@ class Workflow:
                 if state and state["notice"]
                 else None
             )
-            if (
-                state
-                and state["event_time"]
-                and event.at < datetime.fromisoformat(state["event_time"])
-            ):
+            previous_time = (
+                datetime.fromisoformat(state["event_time"])
+                if state and state["event_time"]
+                else None
+            )
+            if previous_time and event.at < previous_time:
                 raise ValueError("이벤트 시각이 마지막으로 처리한 시각보다 이전입니다.")
 
             changed = True
@@ -119,8 +120,17 @@ class Workflow:
                 changed = updated != profile
                 profile = updated
 
+            window_changed = False
+            if notice:
+                facts = NoticeFacts.from_pages(notice.pages)
+                current_window = facts.application_window(event.at)
+                window_changed = (
+                    previous_time is not None
+                    and facts.application_window(previous_time) != current_window
+                )
+
             latest_event = state["latest_event"] if state else None
-            if changed and notice:
+            if (changed or window_changed) and notice:
                 report = decide(notice, profile, event.at, reviewer)
                 current_draft = db.execute(
                     "SELECT * FROM drafts WHERE event_id = ? AND status = 'awaiting_approval'",
@@ -149,6 +159,8 @@ class Workflow:
                     latest_event = event.id
             else:
                 report = {"outcome": "unchanged" if notice else "waiting_for_notice"}
+                if notice:
+                    report["application_window"] = current_window
 
             report["event_id"] = event.id
             report["notice_version"] = notice.version if notice else None
@@ -230,12 +242,14 @@ class Workflow:
                 if state["latest_event"] != draft["event_id"]:
                     raise ValueError("최신 신청서를 확인하고 다시 승인하세요.")
                 at = datetime.fromisoformat(state["event_time"])
-                if (
-                    not datetime.fromisoformat(app["opens_at"])
-                    <= at
-                    <= datetime.fromisoformat(app["closes_at"])
-                ):
-                    raise ValueError("현재 데모 시각은 신청 접수기간 밖입니다.")
+                opens_at = datetime.fromisoformat(app["opens_at"])
+                if at < opens_at:
+                    opens_label = opens_at.astimezone(KST).strftime("%Y-%m-%d %H:%M")
+                    raise ValueError(
+                        f"접수 시작 전입니다. {opens_label} (KST) 이후 승인할 수 있습니다."
+                    )
+                if at > datetime.fromisoformat(app["closes_at"]):
+                    raise ValueError("접수 기간이 마감되어 승인할 수 없습니다.")
                 db.execute(
                     "UPDATE drafts SET status = 'submission_pending', approved_at = ? WHERE id = ?",
                     (at.isoformat(), draft_id),

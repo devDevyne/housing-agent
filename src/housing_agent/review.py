@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from housing_agent.domain import (
     CHECK_LABELS,
+    KST,
     Notice,
     NoticeFacts,
     Profile,
@@ -30,6 +31,7 @@ read_profile로 희망 지역·예산과 자격 정보를 확인하고, 안내�
 이 데모는 소득이 있는 미혼·무자녀 1인 청년의 기본 임대조건만 다룹니다.
 지원 범위에 해당하고 사용자의 요건에 맞는 주택형이 있으면 propose를 반환하세요.
 여러 후보 중 예산과 최소 주택형을 만족하는 하나를 고르고 이유를 밝혀 주세요.
+접수 시작 전이라도 맞는 주택형이 있으면 초안 준비를 위해 propose를 반환하고, 일정 때문에 silent를 반환하는 경우는 접수 기간이 끝났을 때뿐입니다.
 housing_type에는 16A처럼 공고의 주택형 코드만 입력하세요.
 필수 정보나 근거가 부족하거나 지원 범위를 벗어나면 clarify, 선호 또는 명확한 요건 불일치에는 silent를 반환하세요.
 희망 지역은 거주지 또는 우선공급 근거로 해석하지 마세요.
@@ -171,6 +173,7 @@ class ReplayReviewer:
 
 def decide(notice, profile, at, reviewer):
     facts = NoticeFacts.from_pages(notice.pages)
+    window = facts.application_window(at)
     options = matching_options(facts, profile)
     missing, breaches = qualification(facts, profile)
     checks = {
@@ -183,9 +186,10 @@ def decide(notice, profile, at, reviewer):
         "checks": checks,
         "trace": [],
         "evidence_pages": [],
+        "application_window": window,
     }
 
-    if at > facts.closes_at:
+    if window == "closed":
         return dict(
             report,
             outcome="silent",
@@ -259,13 +263,22 @@ def decide(notice, profile, at, reviewer):
         "source_url": notice.source_url,
         "simulated_revision": notice.simulated_revision,
     }
+    reason = (
+        f"{facts.complex_name} {option.code}형은 희망 지역과 예산에 맞습니다. "
+        f"기본 보증금 {option.deposit_won:,}원, 월 임대료 {option.rent_won:,}원입니다."
+    )
+    if window == "before_open":
+        opens_label = facts.opens_at.astimezone(KST).strftime("%Y-%m-%d %H:%M")
+        reason += (
+            f" 접수 시작 전이므로 초안만 미리 준비할 수 있으며, "
+            f"{opens_label} (KST) 이후 최종 승인·제출이 가능합니다."
+        )
+    # application stays window-independent so a pre-open draft survives the open boundary.
     return dict(
         report,
         outcome="propose",
-        reason=(
-            f"{facts.complex_name} {option.code}형은 희망 지역과 예산에 맞습니다. "
-            f"기본 보증금 {option.deposit_won:,}원, 월 임대료 {option.rent_won:,}원입니다."
-        ),
+        reason=reason,
         evidence_pages=sorted(required_pages | set(review.evidence_pages)),
         application=application,
+        can_approve_now=window == "open",
     )

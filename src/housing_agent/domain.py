@@ -127,6 +127,15 @@ class NoticeFacts(BaseModel):
             closes_at=datetime.fromisoformat(closes).replace(tzinfo=KST),
         )
 
+    def application_window(
+        self, at: datetime
+    ) -> Literal["before_open", "open", "closed"]:
+        if at < self.opens_at:
+            return "before_open"
+        if at > self.closes_at:
+            return "closed"
+        return "open"
+
 
 def won(value: str) -> int:
     return int(value.replace(",", ""))
