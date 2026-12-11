@@ -167,5 +167,5 @@ def qualification(facts: NoticeFacts, profile: Profile) -> tuple[list[str], list
     if profile.married:
         breaches.append("married")
     if profile.savings_proof_available is False:
-        missing.append("savings_proof_available")
+        breaches.append("savings_proof_available")
     return missing, breaches
