@@ -48,7 +48,7 @@ flowchart TD
 
 | 구성 | 역할 | 코드 |
 | --- | --- | --- |
-| CLI | 이벤트 재생, 신청 의사, 승인·거절, 실행 기록 조회, 모의 서버 시작을 제공한다. | [cli.py](../src/housing_agent/cli.py) |
+| CLI | 이벤트 재생, 신청 의사, 승인·거절, 실행 기록 조회·일괄 내보내기(`export-traces`), 모의 서버 시작을 제공한다. | [cli.py](../src/housing_agent/cli.py) |
 | 사전 검토 | 페이지별 텍스트에서 금액·날짜·주택형을 읽고, 접수기간과 프로필을 대조한다. 명확한 불일치와 누락은 모델 호출 전에 처리한다. | [domain.py](../src/housing_agent/domain.py) · [review.py](../src/housing_agent/review.py) |
 | Deep Agents | 공고와 프로필을 조회해 제안·확인 필요·생략 여부, 후보 주택형, 근거 페이지를 반환한다. OpenRouter 연결에서는 구조화된 결과도 도구 호출로 받는다. | [review.py](../src/housing_agent/review.py) |
 | 제출 워크플로 | 이벤트와 신청서 상태를 저장하고, 검토된 신청서에 전달된 승인을 확인한 뒤 로컬 서버로 제출한다. | [workflow.py](../src/housing_agent/workflow.py) |
@@ -86,21 +86,23 @@ stateDiagram-v2
 - **중복 이벤트와 중복 접수는 별도로 제어한다.** 같은 ID와 내용의 이벤트는 중복 횟수만 늘린다. 같은 이벤트 ID에 다른 내용이 들어오면 오류를 반환한다. 접수 서버는 신청서 ID와 요청 내용을 저장하고, 같은 ID와 내용으로 재시도하면 기존 접수번호를 돌려준다.
 - **수신 확인 전에 응답이 끊기면 승인 상태를 보존한다.** 워크플로가 `submission_pending`을 먼저 저장한다. 다음 승인 명령에서 같은 요청을 다시 보내고, 서버의 접수번호를 받으면 `submitted`로 확정한다.
 
-상태 DB의 `state`에는 최신 공고와 프로필, `events`에는 입력·검토 결과·중복 횟수, `drafts`에는 신청서와 승인·접수 상태를 저장한다. 모의 서버는 별도 DB의 `receipts`에 요청별 접수번호를 저장한다. `trace <이벤트_ID>`로 평가 입력, 근거 페이지, 모델 호출 여부, 조회 도구 기록, 연결된 신청서 상태를 확인할 수 있다.
+상태 DB의 `state`에는 최신 공고와 프로필, `events`에는 입력·검토 결과·중복 횟수, `drafts`에는 신청서와 승인·접수 상태를 저장한다. 모의 서버는 별도 DB의 `receipts`에 요청별 접수번호를 저장한다. `trace <이벤트_ID>`로 단건 기록을 확인하고, `export-traces [--out <디렉터리>]`로 전체 실행 기록을 제출용 `traces.json` 및 요약 `traces.md`로 내보낼 수 있다.
 
 ## 5. 재현 방법과 검증 사례
 
-저장소 루트에서 [README 실행 절차](../README.md#실행하기)를 따른다. API 키 없이 데모를 재생할 때는 `replay`에 `--offline`을 붙인다. 이 경우 로컬 예제 규칙이 후보를 선택하고 결과의 `agent_invoked`가 `false`로 표시된다. OpenRouter 실호출은 [.env.example](../.env.example)을 참고해 `.env`를 설정한 뒤 [OpenRouter 실행 절차](../README.md#openrouter-무료-모델-테스트)를 따른다. 처음부터 비교하려면 실행마다 새 상태 DB 경로를 사용한다.
+저장소 루트에서 [README 실행 절차](../README.md#실행하기)를 따른다. API 키 없이 데모를 재생할 때는 `replay`에 `--offline`을 붙인다. 이 경우 로컬 예제 규칙이 후보를 선택하고 결과의 `agent_invoked`가 `false`로 표시된다. OpenRouter 실호출은 [.env.example](../.env.example)을 참고해 `.env`를 설정한 뒤 [OpenRouter 실행 절차](../README.md#openrouter-무료-모델-테스트)를 따른다. 실모델 호출에 LangSmith 추적을 함께 남기려면 `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT=housing-agent`를 추가로 설정한다. 처음부터 비교하려면 실행마다 새 상태 DB 경로를 사용한다.
 
 | 사례 | 재현 및 기대 결과 |
 | --- | --- |
-| 예산 변경 | `01-published.json`에서 `silent`를 확인한 뒤 `02-budget.json`에서 같은 공고가 16A형을 제안하는지 확인한다. |
-| 정상 접수 | `apply budget-increased`로 신청서를 생성하고 출력된 ID로 승인한다. 모의 접수번호가 반환된다. |
+| 예산 변경 (`01`→`02`) | `01-published.json`에서 `silent`를 확인한 뒤 `02-budget.json`에서 같은 공고가 16A형을 제안하는지 확인한다. |
 | 중복 이벤트·중복 승인 | 같은 이벤트를 다시 재생하면 `duplicate`가 나오고, 같은 신청서를 두 번 승인하면 같은 접수번호가 반환된다. |
-| 정정 | 접수 전에 초안을 만든 후 `03-correction.json`을 재생한다. 이전 초안의 승인은 거부되고 `apply correction-v2`에서 새 초안을 받을 수 있다. |
-| 정보 부족 | 제안이 나온 상태에서 `04-missing.json`을 재생한다. 월평균소득 확인이 필요하다는 결과와 함께 제안을 보류한다. |
-| 거절 | 승인 대기 중인 신청서를 `reject`하면 사유가 기록되고 접수번호가 발급되지 않는다. |
-| 응답 유실 | 자동 테스트는 서버가 접수를 저장한 후 응답이 유실되는 상황을 재현한다. 재시도 후 서버의 접수 레코드가 한 건인지 확인한다. |
+| 정정·거절 (`03`) | 접수 전에 초안을 만든 후 `03-correction.json`을 재생한다. 이전 초안은 `superseded`가 되고, `apply correction-v2` 후 `reject`하면 사유가 기록되며 접수번호가 발급되지 않는다. |
+| 정보 부족 (`04`) | 제안이 나온 상태에서 `04-missing.json`을 재생한다. 월평균소득 확인이 필요하다는 결과(`clarify`)와 함께 제안을 보류한다. |
+| 복구 후 정상 접수 (`05`) | `05-income-restored.json`으로 소득 복구 시 16A형 재제안이 나오고, `apply income-restored` 후 `approve`하면 `MOCK-` 접수번호가 반환된다. |
+| 자격 미달 침묵 (`06`) | `06-savings-unavailable.json`을 재생하면 청약저축 가입 증명 불가로 `silent`를 반환한다. |
+| 마감 경과 전환 (`07`) | `07-after-close.json`은 공고 내용 변경이 없더라도 마감 시각 통과를 감지해 `silent`(`closed`, 15쪽 근거)로 전환한다. |
+| 제출용 아티팩트 export | `export-traces --out tmp/traces`로 전체 실행 기록을 `traces.json`과 `traces.md`로 저장해 제출 근거로 활용할 수 있다. |
+| 응답 유실 재시도 | 자동 테스트는 서버가 접수를 저장한 후 응답이 유실되는 상황을 재현한다. 재시도 후 서버의 접수 레코드가 한 건인지 확인한다. |
 
 OpenRouter의 `nvidia/nemotron-3.5-lightning:free`를 실제 호출해 가상 프로필과 공고의 3·4·8·9·15쪽을 조회하고, 16A형 제안에서 모의 접수까지 확인했다. 자동 테스트는 `uv run --locked pytest -q`로 실행한다. 모델 연결 테스트는 응답을 스크립트로 제공하므로 테스트 실행 자체에는 API 키가 필요 없다. [자동 테스트](../tests/test_mvp.py)
 

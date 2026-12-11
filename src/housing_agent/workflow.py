@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import uuid
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -274,18 +275,136 @@ class Workflow:
             ).fetchone()
             if not event:
                 raise ValueError("실행 기록을 찾을 수 없습니다.")
-            report = json.loads(event["result"])
-            if report.get("previous_event_id"):
-                event_id = report["previous_event_id"]
-            draft = db.execute(
-                "SELECT * FROM drafts WHERE event_id = ?", (event_id,)
-            ).fetchone()
-            return {
-                "input": json.loads(event["input"]),
-                "result": report,
-                "duplicate_count": event["duplicate_count"],
-                "draft": public_draft(draft) if draft else None,
-            }
+            return _build_trace(db, event)
+
+    def export_traces(self, output_dir: Path | None = None) -> dict:
+        """Export ordered event traces and optionally write JSON/Markdown artifacts."""
+        with transaction(self.path) as db:
+            rows = db.execute("SELECT * FROM events ORDER BY rowid ASC").fetchall()
+            traces = [
+                {"event_id": row["id"], **_build_trace(db, row)} for row in rows
+            ]
+
+        outcomes = Counter(entry["result"]["outcome"] for entry in traces)
+        agent_invoked_count = sum(
+            1 for entry in traces if entry["result"].get("agent_invoked") is True
+        )
+        unique_drafts = {
+            entry["draft"]["id"]: entry["draft"]["status"]
+            for entry in traces
+            if entry["draft"] is not None
+        }
+        draft_statuses = Counter(unique_drafts.values())
+        summary = {
+            "outcomes": dict(sorted(outcomes.items())),
+            "agent_invoked_count": agent_invoked_count,
+            "draft_statuses": dict(sorted(draft_statuses.items())),
+        }
+        payload = {"trace_count": len(traces), "summary": summary, "traces": traces}
+        if output_dir is None:
+            return payload
+
+        output_dir.mkdir(parents=True, exist_ok=True)
+        json_path = output_dir / "traces.json"
+        md_path = output_dir / "traces.md"
+        json_path.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        md_path.write_text(format_traces_markdown(payload), encoding="utf-8")
+        return {
+            "trace_count": len(traces),
+            "summary": summary,
+            "json_path": str(json_path),
+            "markdown_path": str(md_path),
+        }
+
+
+def _build_trace(db, row):
+    report = json.loads(row["result"])
+    draft_event_id = report.get("previous_event_id") or row["id"]
+    draft = db.execute(
+        "SELECT * FROM drafts WHERE event_id = ?", (draft_event_id,)
+    ).fetchone()
+    return {
+        "input": json.loads(row["input"]),
+        "result": report,
+        "duplicate_count": row["duplicate_count"],
+        "draft": public_draft(draft) if draft else None,
+    }
+
+
+def _md_cell(value) -> str:
+    return str(value).replace("\n", " ").replace("|", "\\|")
+
+
+def format_traces_markdown(payload: dict) -> str:
+    """Format exported traces and summary counts into concise Markdown."""
+    summary = payload["summary"]
+    outcomes = (
+        ", ".join(f"`{k}` {v}건" for k, v in summary["outcomes"].items()) or "없음"
+    )
+    draft_statuses = (
+        ", ".join(f"`{k}` {v}건" for k, v in summary["draft_statuses"].items())
+        or "없음"
+    )
+    lines = [
+        "# 실행 기록 요약 (housing-agent)",
+        "",
+        f"- 총 실행 기록: {payload['trace_count']}건",
+        f"- 모델 호출 건수: {summary['agent_invoked_count']}건",
+        f"- 판단 결과 분포: {outcomes}",
+        f"- 초안 상태 분포: {draft_statuses}",
+        "",
+    ]
+    if payload["trace_count"] == 0:
+        lines.append("저장된 실행 기록이 없습니다.")
+        return "\n".join(lines) + "\n"
+
+    lines.extend(
+        [
+            "| # | event_id | event_time | outcome | window | agent_invoked | draft_status | evidence_pages | reason |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        ]
+    )
+    details = []
+    for idx, entry in enumerate(payload["traces"], 1):
+        result = entry["result"]
+        draft = entry["draft"]
+        pages = ",".join(str(p) for p in result.get("evidence_pages", [])) or "-"
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    str(idx),
+                    _md_cell(entry["event_id"]),
+                    _md_cell(result.get("event_time", "-")),
+                    _md_cell(result.get("outcome", "-")),
+                    _md_cell(result.get("application_window", "-")),
+                    _md_cell(bool(result.get("agent_invoked", False))),
+                    _md_cell(draft["status"] if draft else "-"),
+                    _md_cell(pages),
+                    _md_cell(result.get("reason", "-")),
+                ]
+            )
+            + " |"
+        )
+        notes = []
+        if entry["duplicate_count"]:
+            notes.append(f"중복 재생 {entry['duplicate_count']}회")
+        tool_calls = result.get("trace") or []
+        if tool_calls:
+            notes.append(f"도구 호출 {len(tool_calls)}회")
+        if draft and draft.get("receipt"):
+            notes.append(f"모의 접수번호 `{draft['receipt']}`")
+        if draft and draft.get("rejection"):
+            notes.append(f"거절 사유: {_md_cell(draft['rejection'])}")
+        if notes:
+            details.append(f"- `{entry['event_id']}`: " + " · ".join(notes))
+
+    if details:
+        lines.extend(["", "## 상세 내역", "", *details])
+    return "\n".join(lines) + "\n"
 
 
 def get_draft(db, draft_id):
