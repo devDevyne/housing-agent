@@ -3,11 +3,13 @@ import json
 import os
 import sqlite3
 import sys
+from datetime import date
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 from housing_agent.mock_server import serve
+from housing_agent.notices import fetch_and_match_notices
 from housing_agent.review import DeepAgentsReviewer, ReplayReviewer
 from housing_agent.workflow import Workflow
 
@@ -49,6 +51,42 @@ def parser():
         default=None,
         help="traces.json과 traces.md를 저장할 디렉터리 (미지정 시 JSON 출력)",
     )
+    fetch_cmd = commands.add_parser(
+        "fetch-notices",
+        help="공공데이터포털(HWSPR02) 모집공고 목록을 조회해 조건에 맞는 신규 공고 알림",
+    )
+    fetch_cmd.add_argument(
+        "--profile", type=Path, default=Path("examples/profile.json")
+    )
+    fetch_cmd.add_argument(
+        "--region",
+        default=None,
+        help="희망 지역 필터 (미지정 시 프로필 preferred_region 사용)",
+    )
+    fetch_cmd.add_argument(
+        "--supply-type",
+        default="행복주택",
+        help="공급 유형 필터 (전체 유형 조회는 all)",
+    )
+    fetch_cmd.add_argument(
+        "--as-of",
+        default=None,
+        help="접수기간 판정 기준일 YYYY-MM-DD (미지정 시 오늘 KST)",
+    )
+    fetch_cmd.add_argument(
+        "--max-pages", type=int, default=5, help="최대 조회 페이지 수"
+    )
+    fetch_cmd.add_argument(
+        "--fixture",
+        type=Path,
+        default=None,
+        help="실호출 대신 사용할 HWSPR02 JSON 스냅샷 파일",
+    )
+    fetch_cmd.add_argument(
+        "--offline",
+        action="store_true",
+        help="API 키 없이 examples/api/myhome_notices.json 스냅샷으로 조회",
+    )
     server = commands.add_parser("serve-mock", help="루프백에서만 모의 접수 서버 실행")
     server.add_argument(
         "--receipts", type=Path, default=Path(".housing-receipts.sqlite")
@@ -77,6 +115,18 @@ def main():
             result = workflow.reject(args.id, args.reason)
         elif args.command == "export-traces":
             result = workflow.export_traces(args.out)
+        elif args.command == "fetch-notices":
+            as_of = date.fromisoformat(args.as_of) if args.as_of else None
+            result = fetch_and_match_notices(
+                args.db,
+                args.profile,
+                region=args.region,
+                supply_type=args.supply_type,
+                as_of=as_of,
+                max_pages=args.max_pages,
+                offline=args.offline,
+                fixture_path=args.fixture,
+            )
         else:
             result = workflow.trace(args.id)
         print(json.dumps(result, indent=2, ensure_ascii=False))

@@ -1,10 +1,15 @@
+import http.client
 import json
 import os
 import sqlite3
 import sys
+import urllib.request
 from contextlib import closing
+from datetime import date
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
@@ -12,6 +17,11 @@ from langchain_core.messages import AIMessage
 
 from housing_agent import cli, workflow
 from housing_agent.mock_server import make_server
+from housing_agent.notices import (
+    fetch_and_match_notices,
+    fetch_hwspr02_notices,
+    parse_hwspr02_response,
+)
 from housing_agent.review import DeepAgentsReviewer, ReplayReviewer
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -460,4 +470,247 @@ def test_export_traces_empty_db(tmp_path):
     assert "저장된 실행 기록이 없습니다." in (out_dir / "traces.md").read_text(
         encoding="utf-8"
     )
+
+
+def test_fetch_notices_offline_matches_profile_and_suppresses_repeat_alerts(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("DATA_GO_KR_SERVICE_KEY", "")
+    db_path = tmp_path / "nested" / "notices.sqlite"
+
+    def run_fetch(*extra_args):
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["housing-agent", "--db", str(db_path), "fetch-notices", *extra_args],
+        )
+        assert cli.main() == 0
+        return json.loads(capsys.readouterr().out)
+
+    first = run_fetch("--offline", "--as-of", "2026-12-12")
+    assert first["source"] == "offline-fixture"
+    assert first["total_fetched"] == 5
+    assert first["matched_count"] == 1
+    assert first["new_alert_count"] == 1
+    assert first["matched_notices"][0]["complex_name"] == "부천옥길"
+    assert first["matched_notices"][0]["alert_type"] == "correction"
+
+    second = run_fetch("--offline", "--as-of", "2026-12-12")
+    assert second["matched_count"] == 1
+    assert second["new_alert_count"] == 0
+    assert second["matched_notices"][0]["alert_type"] == "seen"
+
+    propose(workflow.Workflow(db_path))
+
+    after_budget = run_fetch("--offline", "--as-of", "2026-12-12")
+    assert after_budget["matched_count"] == 2
+    assert after_budget["new_alert_count"] == 1
+    assert after_budget["new_alerts"][0]["complex_name"] == "부천상동"
+    assert {item["complex_name"] for item in after_budget["matched_notices"]} == {
+        "부천옥길",
+        "부천상동",
+    }
+
+    fixture = json.loads(
+        (EXAMPLES / "api" / "myhome_notices.json").read_text(encoding="utf-8")
+    )
+    fixture["response"]["body"]["item"][0]["endDe"] = "20261224"
+    updated_fixture = tmp_path / "updated.json"
+    updated_fixture.write_text(
+        json.dumps(fixture, ensure_ascii=False), encoding="utf-8"
+    )
+    updated = run_fetch(
+        "--fixture", str(updated_fixture), "--as-of", "2026-12-12"
+    )
+    assert updated["new_alert_count"] == 1
+    assert updated["new_alerts"][0]["complex_name"] == "부천옥길"
+    assert updated["new_alerts"][0]["alert_type"] == "updated"
+
+    hanam = run_fetch(
+        "--offline", "--as-of", "2026-12-12", "--region", "하남시", "--supply-type", "all"
+    )
+    assert hanam["matched_count"] == 1
+    assert hanam["matched_notices"][0]["complex_name"] == "하남풍산3"
+    assert hanam["matched_notices"][0]["supply_type"] == "국민임대"
+
+
+def test_fetch_notices_live_client_pagination_and_secret_redaction(monkeypatch):
+    fixture = json.loads(
+        (EXAMPLES / "api" / "myhome_notices.json").read_text(encoding="utf-8")
+    )
+    items = fixture["response"]["body"]["item"]
+    raw_paths = []
+
+    class FakeMyHomeHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            raw_paths.append(self.path)
+            parsed = urlparse(self.path)
+            if parsed.path == "/fail":
+                self.send_response(500)
+                self.end_headers()
+                return
+            if parsed.path == "/badcode":
+                payload = {
+                    "response": {
+                        "header": {"resultCode": "99", "resultMsg": "INVALID_SERVICE"},
+                        "body": {},
+                    }
+                }
+            else:
+                page_no = int(parse_qs(parsed.query).get("pageNo", ["1"])[0])
+                payload = {
+                    "response": {
+                        "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE"},
+                        "body": {
+                            "totalCount": 2,
+                            "numOfRows": 1,
+                            "pageNo": page_no,
+                            "item": [items[0]] if page_no == 1 else items[1],
+                        },
+                    }
+                }
+            encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(encoded)
+
+        def log_message(self, format, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), FakeMyHomeHandler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            notices = fetch_hwspr02_notices(
+                service_key="raw+key/secret=",
+                endpoint_url=f"http://127.0.0.1:{server.server_port}/ok",
+                num_of_rows=1,
+                max_pages=5,
+            )
+            assert [n.notice_key for n in notices] == ["21656:2", "21656:3"]
+            assert any("raw%2Bkey%2Fsecret%3D" in p for p in raw_paths)
+
+            with pytest.raises(ValueError, match="HTTP 500") as exc_info:
+                fetch_hwspr02_notices(
+                    service_key="raw+key/secret=",
+                    endpoint_url=f"http://127.0.0.1:{server.server_port}/fail",
+                )
+            assert "raw+key" not in str(exc_info.value)
+            assert "raw%2Bkey" not in str(exc_info.value)
+
+            with pytest.raises(ValueError, match=r"99.*INVALID_SERVICE"):
+                fetch_hwspr02_notices(
+                    service_key="raw+key/secret=",
+                    endpoint_url=f"http://127.0.0.1:{server.server_port}/badcode",
+                )
+        finally:
+            server.shutdown()
+            thread.join()
+
+    with pytest.raises(ValueError, match="https"):
+        fetch_hwspr02_notices(
+            service_key="test-key", endpoint_url="http://example.com/api"
+        )
+    with pytest.raises(ValueError, match="DATA_GO_KR_SERVICE_KEY"):
+        fetch_hwspr02_notices(service_key="")
+    with pytest.raises(ValueError, match="형식이 올바르지 않습니다") as ws_exc:
+        fetch_hwspr02_notices(service_key="bad%20key secret")
+    assert "secret" not in str(ws_exc.value)
+
+    def raise_invalid_url(*args, **kwargs):
+        raise http.client.InvalidURL(
+            "URL can't contain control characters: ?serviceKey=SECRET_LEAK_TEST"
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", raise_invalid_url)
+    with pytest.raises(ValueError, match="InvalidURL") as inv_exc:
+        fetch_hwspr02_notices(service_key="valid-key")
+    assert "SECRET_LEAK_TEST" not in str(inv_exc.value)
+
+    bad_date_fixture = json.loads(json.dumps(fixture))
+    bad_date_fixture["response"]["body"]["item"][0]["endDe"] = "20260230"
+    parsed_bad_date, _ = parse_hwspr02_response(bad_date_fixture)
+    assert parsed_bad_date[0].closes_on is None
+
+
+def test_fetch_notices_handles_zero_house_sn_and_superseded_pblanc_id(tmp_path):
+    fixture = json.loads(
+        (EXAMPLES / "api" / "myhome_notices.json").read_text(encoding="utf-8")
+    )
+    okgil = fixture["response"]["body"]["item"][0]
+    stale_okgil = {
+        **okgil,
+        "pblancId": "21648",
+        "sttusNm": "일반공고",
+        "beforePblancId": "",
+    }
+    base_purchase = {
+        **okgil,
+        "pblancId": "21660",
+        "houseSn": 0,
+        "sttusNm": "일반공고",
+        "beforePblancId": "",
+        "pblancNm": "청년 매입임대주택 예비입주자 모집공고",
+        "suplyTyNm": "매입임대",
+        "hsmpNm": "",
+        "fullAdres": "",
+        "rentGtn": 15000000,
+        "mtRntchrg": 180000,
+    }
+    edge_path = tmp_path / "edge.json"
+    edge_path.write_text(
+        json.dumps(
+            {
+                "response": {
+                    "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE"},
+                    "body": {
+                        "totalCount": 4,
+                        "numOfRows": 100,
+                        "pageNo": 1,
+                        "item": [
+                            okgil,
+                            stale_okgil,
+                            {
+                                **base_purchase,
+                                "brtcNm": "대전광역시",
+                                "signguNm": "유성구",
+                                "sumSuplyCo": 22,
+                            },
+                            {
+                                **base_purchase,
+                                "brtcNm": "대전광역시",
+                                "signguNm": "중구",
+                                "sumSuplyCo": 36,
+                            },
+                        ],
+                    },
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    deduped = fetch_and_match_notices(
+        tmp_path / "edge.sqlite",
+        EXAMPLES / "profile.json",
+        as_of=date(2026, 12, 12),
+        fixture_path=edge_path,
+    )
+    assert deduped["total_fetched"] == 4
+    assert deduped["matched_count"] == 1
+    assert deduped["matched_notices"][0]["notice_key"] == "21656:2"
+
+    yuseong = fetch_and_match_notices(
+        tmp_path / "edge.sqlite",
+        EXAMPLES / "profile.json",
+        region="유성구",
+        supply_type="all",
+        as_of=date(2026, 12, 12),
+        fixture_path=edge_path,
+    )
+    assert yuseong["matched_count"] == 1
+    assert yuseong["matched_notices"][0]["district"] == "유성구"
+    assert yuseong["matched_notices"][0]["notice_key"].startswith("21660:0:")
 
