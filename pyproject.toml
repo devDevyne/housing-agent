@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "housing-agent"
+version = "0.1.0"
+description = "A personal LH housing application agent with a simulated submission service"
+requires-python = ">=3.12"
+dependencies = [
+    "deepagents>=0.7,<0.8",
+    "langchain-openai>=1,<2",
+    "langchain-openrouter>=0.1,<2",
+    "pydantic>=2,<3",
+    "python-dotenv>=1,<2",
+]
+
+[project.scripts]
+housing-agent = "housing_agent.cli:main"
+
+[tool.uv]
+default-groups = ["dev"]
+
+[dependency-groups]
+dev = ["pytest>=8,<10"]

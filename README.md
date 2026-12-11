@@ -1,0 +1,93 @@
+# 행복주택 신청 도우미
+
+LH 행복주택 청년 공고가 들어오면 공고 원문과 신청자의 조건을 확인합니다. 맞는 주택형을 제안하고, 신청 의사를 받으면 작성된 신청서를 보여줍니다. 사용자가 그 버전의 제출을 승인하면 로컬 서버로 신청서를 보내고 **모의 접수번호**를 표시합니다.
+
+[MVP 설계 문서](docs/mvp.md)에서 에이전트의 판단 흐름, 승인 상태, 재시도 방식과 검증 사례를 볼 수 있습니다.
+
+## 실행하기
+
+Python 3.12와 uv가 필요합니다. 저장소 루트에서 실행합니다.
+
+```sh
+uv sync --locked
+```
+
+첫 번째 터미널에서 모의 접수 서버를 시작합니다.
+
+```sh
+uv run housing-agent serve-mock
+```
+
+두 번째 터미널에서 공고를 받은 뒤 보증금 상한이 바뀐 이벤트를 재생합니다.
+
+```sh
+uv run housing-agent replay examples/events/01-published.json --offline
+uv run housing-agent replay examples/events/02-budget.json --offline
+uv run housing-agent apply budget-increased
+```
+
+첫 이벤트는 보증금 한도 때문에 `silent`로 끝납니다. 다음 이벤트에서는 부천상동 16A형이 `propose`로 표시되고, `apply`는 검토할 신청서와 ID를 출력합니다. 내용을 확인한 후 해당 ID로 승인합니다.
+
+```sh
+uv run housing-agent approve <신청서_ID>
+uv run housing-agent approve <신청서_ID>
+uv run housing-agent trace budget-increased
+```
+
+같은 신청서를 다시 승인하면 같은 접수번호가 반환됩니다. 서버 응답을 받지 못했을 때도 같은 승인 명령으로 재시도할 수 있습니다. 다른 데모를 실행할 때는 `uv run housing-agent --db <새_DB경로> ...`처럼 새 상태 DB를 선택합니다.
+
+### Deep Agents 모델 실행
+
+OpenAI로 실행하려면 프로젝트 루트의 `.env`에 `HOUSING_AGENT_MODEL=openai:gpt-4.1-mini`와 `OPENAI_API_KEY`를 설정하고, **새 상태 DB**에서 같은 두 이벤트를 `--offline` 옵션 없이 재생합니다. 예산이 범위 밖인 공고는 모델을 호출하기 전에 종료합니다. 두 번째 이벤트는 Deep Agents가 프로필과 공고를 읽고 주택형과 근거 페이지를 반환합니다. `trace`에서 실제로 읽은 쪽과 도구 호출을 볼 수 있습니다.
+
+```sh
+uv run housing-agent --db .live.sqlite replay examples/events/01-published.json
+uv run housing-agent --db .live.sqlite replay examples/events/02-budget.json
+uv run housing-agent --db .live.sqlite trace budget-increased
+```
+
+`--offline`은 모델 키 없이 제출 흐름을 확인하는 모드입니다. 로컬 예제 규칙으로 후보를 선택하고 모델 호출 여부를 `agent_invoked: false`로 출력합니다.
+
+### OpenRouter 무료 모델 테스트
+
+[OpenRouter API 키](https://openrouter.ai/settings/keys)를 발급하고 가상 신청자 프로필로 테스트합니다. 예제는 도구 호출을 지원하는 [Nemotron 3.5 Lightning 무료 모델](https://openrouter.ai/nvidia/nemotron-3.5-lightning:free)을 지정합니다. Deep Agents는 근거 조회와 구조화된 검토 결과에 도구 호출을 사용합니다.
+
+`.env`가 없다면 프로젝트 루트에서 `cp .env.example .env`를 실행합니다. `.env`의 `OPENROUTER_API_KEY=` 오른쪽에 키를 입력합니다. `.env`는 Git에서 제외되고, 빈 값이 들어 있는 `.env.example`은 저장소에 포함됩니다.
+
+```dotenv
+HOUSING_AGENT_MODEL=openrouter:nvidia/nemotron-3.5-lightning:free
+OPENROUTER_API_KEY=
+```
+
+CLI는 현재 폴더의 `.env`를 자동으로 읽습니다. 모델 선택 우선순위는 `--model`, 셸 환경 변수, `.env` 순서입니다. API 키도 이미 셸에서 설정한 값이 있으면 그 값을 사용합니다.
+
+```sh
+uv sync --locked
+uv run housing-agent --db .openrouter.sqlite replay examples/events/01-published.json
+uv run housing-agent --db .openrouter.sqlite replay examples/events/02-budget.json
+uv run housing-agent --db .openrouter.sqlite trace budget-increased
+```
+
+## 실행 사례
+
+| 사례 | 검증 방법 |
+| --- | --- |
+| 개인화 | 첫 공고의 `silent`와 보증금 상한 변경 후 `propose`를 비교합니다. |
+| 중복 이벤트 | 같은 공고 또는 프로필 이벤트를 다시 재생하면 `duplicate`가 반환됩니다. |
+| 정정 후 재승인 | 신청서를 만든 직후 `03-correction.json`을 재생합니다. 기존 초안의 승인은 거부됩니다. `apply correction-v2`로 새 초안을 생성합니다. |
+| 정보 부족 | 제안을 받은 상태에서 `04-missing.json`을 재생하면 월평균소득 확인이 필요한 것으로 표시됩니다. |
+| 거절 | 접수 전에 `reject <신청서_ID> --reason "신청 보류"`를 실행합니다. 이 신청서는 접수할 수 없습니다. |
+| 접수 재시도 | 동일한 신청서 ID를 반복 승인하면 모의 접수번호가 하나로 유지됩니다. |
+
+```sh
+uv run pytest -q
+```
+
+테스트는 모델 응답을 스크립트로 제공해 실제 Deep Agents 그래프의 로컬 읽기 도구 실행을 검증합니다. 별도의 로컬 HTTP 서버를 띄워 응답 유실 후 재시도, 이전 버전 승인 차단, 승인 거절도 확인합니다.
+
+## 데이터와 구현 범위
+
+- **공고 자료**는 2026년 12월 7일 부천시 행복주택 예비입주자 모집공고의 부천상동 단지 부분입니다. 숫자와 표를 읽기 쉽게 정리한 자료에 PDF 페이지 번호를 붙였습니다. PDF 원문은 [LH 공개 PDF](https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421)에서 볼 수 있습니다.
+- **신청 범위**는 소득이 있는 미혼·무자녀 1인 청년의 기본 임대조건입니다. 입력한 값을 공고의 해당 항목과 확인하는 사전 검토이며, 실제 LH의 자격 확정과 접수는 공식 절차를 따릅니다.
+- **이벤트와 접수는 데모용**입니다. 로컬 이벤트의 KST 시각으로 접수기간을 비교합니다. 일정 정정과 신청자 프로필은 가상 데이터이고, 접수번호는 로컬 서버에서 `MOCK-` 접두어로 발급됩니다.
+- **Deep Agents**는 공고 정리본과 저장된 프로필을 읽어 후보와 근거를 반환합니다. **Python과 SQLite**는 예산·일정 비교, 중복 이벤트, 신청 의사, 초안 버전과 승인 상태를 관리합니다. 실제 접수 연동에는 [LH가 허용하는 제출 및 본인 전자서명 절차](https://apply.lh.or.kr/lhapply/apply/lohScamDmg/vicPy01.do) 확인이 필요합니다.

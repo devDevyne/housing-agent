@@ -1,0 +1,16 @@
+{
+  "applicant_alias": "가상 신청자 김하나",
+  "preferred_region": "부천시",
+  "max_deposit_won": 40000000,
+  "max_rent_won": 230000,
+  "minimum_area_type": 16,
+  "birth_date": "2000-04-08",
+  "owns_home": false,
+  "married": false,
+  "has_children": false,
+  "household_size": 1,
+  "monthly_income_won": 3100000,
+  "total_assets_won": 65000000,
+  "vehicle_won": 0,
+  "savings_proof_available": true
+}
