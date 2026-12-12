@@ -15,7 +15,7 @@ import pytest
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
 
-from housing_agent import cli, workflow
+from housing_agent import cli, mock_server, workflow
 from housing_agent.mock_server import make_server
 from housing_agent.notices import (
     fetch_and_match_notices,
@@ -714,3 +714,107 @@ def test_fetch_notices_handles_zero_house_sn_and_superseded_pblanc_id(tmp_path):
     assert yuseong["matched_notices"][0]["district"] == "유성구"
     assert yuseong["matched_notices"][0]["notice_key"].startswith("21660:0:")
 
+
+def test_workflow_and_mock_server_create_nested_db_dirs(tmp_path):
+    wf_db = tmp_path / "nested-wf" / "state.sqlite"
+    agent = workflow.Workflow(wf_db)
+    assert replay(agent, "01-published.json")["outcome"] == "silent"
+    assert wf_db.exists()
+
+    receipts_db = tmp_path / "nested-srv" / "receipts.sqlite"
+    with make_server(0, receipts_db):
+        assert receipts_db.exists()
+
+
+def test_mock_server_submit_wraps_http_exception(monkeypatch):
+    def disconnect(*args, **kwargs):
+        raise http.client.RemoteDisconnected("closed")
+
+    monkeypatch.setattr(mock_server, "urlopen", disconnect)
+    with pytest.raises(ValueError, match="재시도"):
+        workflow.submit(8765, "key", {"notice_id": "x"})
+
+
+def test_fetch_notices_realerts_when_before_open_becomes_open_and_migrates_legacy_db(
+    tmp_path,
+):
+    fresh_db = tmp_path / "fresh.sqlite"
+    first = fetch_and_match_notices(
+        fresh_db,
+        EXAMPLES / "profile.json",
+        as_of=date(2026, 12, 12),
+        offline=True,
+    )
+    assert first["new_alert_count"] == 1
+    assert first["matched_notices"][0]["alert_type"] == "correction"
+    assert first["matched_notices"][0]["schedule_status"] == "before_open"
+
+    repeat_pre = fetch_and_match_notices(
+        fresh_db,
+        EXAMPLES / "profile.json",
+        as_of=date(2026, 12, 12),
+        offline=True,
+    )
+    assert repeat_pre["new_alert_count"] == 0
+    assert repeat_pre["matched_notices"][0]["alert_type"] == "seen"
+
+    opened = fetch_and_match_notices(
+        fresh_db,
+        EXAMPLES / "profile.json",
+        as_of=date(2026, 12, 21),
+        offline=True,
+    )
+    assert opened["new_alert_count"] == 1
+    assert opened["new_alerts"][0]["alert_type"] == "opened"
+    assert opened["new_alerts"][0]["schedule_status"] == "open"
+
+    repeat_open = fetch_and_match_notices(
+        fresh_db,
+        EXAMPLES / "profile.json",
+        as_of=date(2026, 12, 22),
+        offline=True,
+    )
+    assert repeat_open["new_alert_count"] == 0
+    assert repeat_open["matched_notices"][0]["alert_type"] == "seen"
+
+    legacy_db = tmp_path / "legacy.sqlite"
+    with closing(sqlite3.connect(legacy_db)) as db, db:
+        db.execute(
+            """CREATE TABLE seen_notices (
+                notice_key TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                opens_on TEXT,
+                closes_on TEXT,
+                first_seen_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL
+            )"""
+        )
+        db.execute(
+            "INSERT INTO seen_notices VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                "21656:2",
+                "정정공고",
+                "2026-12-21",
+                "2026-12-23",
+                "2026-12-10T09:00:00+09:00",
+                "2026-12-10T09:00:00+09:00",
+            ),
+        )
+
+    backfill = fetch_and_match_notices(
+        legacy_db,
+        EXAMPLES / "profile.json",
+        as_of=date(2026, 12, 12),
+        offline=True,
+    )
+    assert backfill["new_alert_count"] == 0
+    assert backfill["matched_notices"][0]["alert_type"] == "seen"
+
+    legacy_opened = fetch_and_match_notices(
+        legacy_db,
+        EXAMPLES / "profile.json",
+        as_of=date(2026, 12, 21),
+        offline=True,
+    )
+    assert legacy_opened["new_alert_count"] == 1
+    assert legacy_opened["matched_notices"][0]["alert_type"] == "opened"

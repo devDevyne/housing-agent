@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS seen_notices (
     status TEXT NOT NULL,
     opens_on TEXT,
     closes_on TEXT,
+    schedule_status TEXT,
     first_seen_at TEXT NOT NULL,
     last_seen_at TEXT NOT NULL
 );
@@ -378,11 +379,20 @@ def fetch_and_match_notices(
         db.executescript(SEEN_NOTICES_SCHEMA)
         with db:
             db.execute("BEGIN IMMEDIATE")
+            columns = {
+                row["name"]
+                for row in db.execute("PRAGMA table_info(seen_notices)").fetchall()
+            }
+            if "schedule_status" not in columns:
+                db.execute(
+                    "ALTER TABLE seen_notices ADD COLUMN schedule_status TEXT"
+                )
             for notice in matched:
                 opens_iso = notice.opens_on.isoformat() if notice.opens_on else None
                 closes_iso = notice.closes_on.isoformat() if notice.closes_on else None
+                current_schedule = notice.schedule_status(effective_as_of)
                 saved = db.execute(
-                    "SELECT status, opens_on, closes_on FROM seen_notices WHERE notice_key = ?",
+                    "SELECT status, opens_on, closes_on, schedule_status FROM seen_notices WHERE notice_key = ?",
                     (notice.notice_key,),
                 ).fetchone()
                 if saved is None:
@@ -393,13 +403,14 @@ def fetch_and_match_notices(
                     )
                     db.execute(
                         """INSERT INTO seen_notices
-                           (notice_key, status, opens_on, closes_on, first_seen_at, last_seen_at)
-                           VALUES (?, ?, ?, ?, ?, ?)""",
+                           (notice_key, status, opens_on, closes_on, schedule_status, first_seen_at, last_seen_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?)""",
                         (
                             notice.notice_key,
                             notice.status,
                             opens_iso,
                             closes_iso,
+                            current_schedule,
                             now_iso,
                             now_iso,
                         ),
@@ -412,26 +423,34 @@ def fetch_and_match_notices(
                     alert_type = "updated"
                     db.execute(
                         """UPDATE seen_notices
-                           SET status = ?, opens_on = ?, closes_on = ?, last_seen_at = ?
+                           SET status = ?, opens_on = ?, closes_on = ?, schedule_status = ?, last_seen_at = ?
                            WHERE notice_key = ?""",
                         (
                             notice.status,
                             opens_iso,
                             closes_iso,
+                            current_schedule,
                             now_iso,
                             notice.notice_key,
                         ),
                     )
                 else:
-                    alert_type = "seen"
+                    alert_type = (
+                        "opened"
+                        if (
+                            saved["schedule_status"] == "before_open"
+                            and current_schedule == "open"
+                        )
+                        else "seen"
+                    )
                     db.execute(
-                        "UPDATE seen_notices SET last_seen_at = ? WHERE notice_key = ?",
-                        (now_iso, notice.notice_key),
+                        "UPDATE seen_notices SET schedule_status = ?, last_seen_at = ? WHERE notice_key = ?",
+                        (current_schedule, now_iso, notice.notice_key),
                     )
 
                 entry = {
                     **notice.model_dump(mode="json"),
-                    "schedule_status": notice.schedule_status(effective_as_of),
+                    "schedule_status": current_schedule,
                     "alert_type": alert_type,
                 }
                 matched_entries.append(entry)
