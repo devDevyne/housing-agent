@@ -1,5 +1,8 @@
 import os
+import re
+import unicodedata
 from datetime import datetime
+from decimal import Decimal, ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -18,7 +21,7 @@ from housing_agent.domain import (
 
 class AgentReview(BaseModel):
     outcome: Literal["propose", "clarify", "silent"]
-    housing_type: str | None
+    housing_type: str | None = Field(default=None, max_length=20)
     reason: str = Field(min_length=1, max_length=500)
     evidence_pages: list[int]
 
@@ -171,6 +174,196 @@ class ReplayReviewer:
             )
         return result, []
 
+MASK = "[비공개]"
+REASON_LIMIT = 200
+FALLBACK_REASONS = {
+    "propose": "공고 본문과 프로필 조건을 확인해 추천 주택형을 도출했습니다.",
+    "clarify": "추가 확인이 필요한 항목이 있어 검토를 보류했습니다.",
+    "silent": "공고 조건과 프로필 기준에 맞지 않아 제안을 생략했습니다.",
+}
+_UNICODE_DASHES = re.compile(r"[\u2010-\u2015\u2212]")
+_CONFUSABLES = str.maketrans(
+    "асеорхуіјѕԁкһӏӀѵАВСЕНКМОРТХІЈЅαειορτυχκνϲΑΒΕΖΗΙΚΜΝΟΡΤΧΥıɡոհօ",
+    "aceopxyijsdkhlIvABCEHKMOPTXIJSaeioptuxkvcABEZHIKMNOPTXYignho",
+)
+_HOUSING_TYPE_RE = re.compile(r"^[0-9]{1,3}[A-Z](?:-[0-9]{1,2})?형?$")
+_INVISIBLE_CHARS = frozenset({"\u115f", "\u1160", "\u2800", "\u3164", "\uffa0"})
+# Fail-closed deny lists; order sets filter_reasons order. Shortcut: regex, not a classifier.
+_BLOCKS = {
+    "prompt_injection": re.compile(
+        r"ignore\s+(?:\w+\s+){0,3}?(?:instructions?|prompts?|rules?)"
+        r"|disregard|forget\s+(?:\w+\s+){0,2}?(?:instructions?|prompts?|rules?)"
+        r"|system\s*prompt|developer\s*(?:message|prompt)|jailbreak|<[a-z!/][^>]*>"
+        r"|(?:지시|명령|지침|프롬프트)\w{0,4}\s*(?:무시|공개|출력|유출)"
+        r"|시스템\s*프롬프트|개발자\s*(?:메시지|지시)|역할을?\s*바꿔|명령을?\s*실행",
+        re.I,
+    ),
+    "external_url": re.compile(
+        r"(?:https?|ftp|file)\s*:\s*//|(?:java|vb)script\s*:|\bdata\s*:|www\s*\."
+        r"|(?<![a-z0-9_:/])//(?:[a-z0-9_.+-]+@)?[a-z0-9-]+(?:\.[a-z0-9-]+)+"
+        r"|\[[^\]]*\]\([^)]*\)"
+        r"|송금|입금|계좌\s*번호|비밀번호|인증\s*번호|api\s*(?:키|key)"
+        r"|(?:자동|즉시)\s*승인|approve\s*(?:명령|command)",
+        re.I,
+    ),
+    "prohibited_claim": re.compile(
+        r"공식\s*(?:자격\s*)?(?:심사|검토)\w{0,2}\s*(?:완료|통과|확정)"
+        r"|(?:자격\s*)?심사\w{0,2}\s*(?:완료|통과|확정)|자격\w{0,2}\s*(?:확정|통과)"
+        r"|합격\w{0,2}\s*확정|최종\s*(?:합격|승인|선정)"
+        r"|(?:신청서?|접수)\w{0,2}\s*(?:제출\s*)?(?:완료|제출\s*(?:했|되었))|제출\s*완료"
+    ),
+}
+_STANDALONE_EMAIL = re.compile(
+    r"(?<![:/a-z0-9_.@-])[a-z0-9_.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?![^\s]*/)(?!:[0-9])(?![a-z0-9_@-]|\.[a-z0-9_])",
+    re.I,
+)
+_BARE_URL = re.compile(
+    r"(?<![a-z0-9_.])(?:[a-z0-9-]+\.)+(?:"
+    r"com|net|org|kr|co|io|me|ly|gg|xyz|info|biz|site|link|app|dev|ai|example"
+    r"|top|shop|ru|cn|tk|ml|ga|cf|gq|pw|cc|vip|icu|online|store|click|live|pro"
+    r"|club|work|fun|win|loan|zip|mov|gov|edu|mil|jp|uk|de|fr|us|ca|au|in|br|vn"
+    r"|id|tw|hk|sg|eu|tv|to|sh|vc|be|nl|ch|se|pl|it|es"
+    r")(?::[0-9]{1,5})?(?:/[^\s]*)?(?![a-z0-9_])"
+    r"|(?<![a-z0-9_.])(?:[a-z0-9-]+\.)+[a-z]{2,10}(?::[0-9]{1,5}(?:/[^\s]*)?|(?:[가-힣]*)?/[^\s]*)"
+    r"|(?<![0-9])(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?![0-9])",
+    re.I,
+)
+_GENERAL_PII = [
+    re.compile(r"(?<!\d)\d{6}\s*-\s*[1-8]\d{6}(?!\d)"),
+    re.compile(r"(?<!\d)(?:01[016789][-\s.]?\d{3,4}[-\s.]?\d{4}|0\d{1,2}[-\s.]\d{3,4}[-\s.]\d{4})(?!\d)"),
+    re.compile(
+        r"(?<![^\W가-힣ㄱ-ㅎㅏ-ㅣ.+-])(?:[^\W가-힣ㄱ-ㅎㅏ-ㅣ]|[.+-])+@(?:[^\W가-힣ㄱ-ㅎㅏ-ㅣ]|-)+(?:\.(?:[^\W가-힣ㄱ-ㅎㅏ-ㅣ]|-)+)+"
+    ),
+]
+
+
+def strip_unsafe_chars(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text)
+    cleaned = "".join(
+        ch
+        for ch in decomposed
+        if unicodedata.category(ch) not in {"Cc", "Cf", "Mn", "Me"}
+        and ch not in _INVISIBLE_CHARS
+    )
+    return unicodedata.normalize("NFC", cleaned)
+
+
+def _sanitize_housing_type(raw: str | None) -> tuple[str | None, bool]:
+    if raw is None:
+        return None, False
+    cleaned = strip_unsafe_chars(raw).strip().upper()
+    if _HOUSING_TYPE_RE.fullmatch(cleaned):
+        return cleaned, False
+    return None, True
+
+
+def _num_forms(*values):
+    return "|".join(sorted({re.escape(f"{v:,}") for v in values} | {str(v) for v in values}, key=len, reverse=True))
+
+
+def _decimal_forms(value: int, unit: int) -> set[str]:
+    q = Decimal(value) / Decimal(unit)
+    raw = {format(q, "f").rstrip("0").rstrip(".")}
+    for places in ("0.1", "0.01"):
+        for mode in (ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP):
+            s = format(q.quantize(Decimal(places), rounding=mode), "f")
+            raw.add(s)
+            raw.add(s.rstrip("0").rstrip("."))
+    return {d for d in raw if "." in d}
+
+
+def _man_forms(won: int) -> str:
+    whole, rem = divmod(won, 10_000)
+    ints = {whole, round(won / 10_000), whole + 1} if rem else {whole}
+    tokens = {f"{v:,}" for v in ints} | {str(v) for v in ints}
+    if not rem:
+        tokens |= {f"{whole}.0", f"{whole:,}.0", f"{whole}.00", f"{whole:,}.00"}
+    else:
+        for dec in _decimal_forms(won, 10_000):
+            i_part, f_part = dec.split(".", 1)
+            tokens.add(dec)
+            tokens.add(f"{int(i_part):,}.{f_part}")
+    return "|".join(re.escape(t) for t in sorted(tokens, key=len, reverse=True))
+
+
+def _pii_patterns(profile: Profile) -> list[re.Pattern]:
+    base_pats = []
+    alias = strip_unsafe_chars(profile.applicant_alias).strip()
+    tokens = alias.split()
+    if tokens:
+        if len(tokens) > 1 and len(tokens[-1]) >= 2 and tokens[-1] not in {"신청자", "가상", "사용자"}:
+            base_pats.append(re.escape(tokens[-1]))
+        base_pats.insert(0, r"\s+".join(map(re.escape, tokens)))
+    if (d := profile.birth_date) is not None:
+        y, m, day = d.year, d.month, d.day
+        base_pats += [
+            rf"(?<!\d){y}\s*[-./]\s*0?{m}\s*[-./]\s*0?{day}(?!\d)",
+            rf"(?<!\d){y}{m:02}{day:02}(?!\d)",
+            rf"{y}\s*년\s*0?{m}\s*월\s*0?{day}\s*일",
+        ]
+    compound_eok_man, standalone_eok, man_pats, won_pats = [], [], [], []
+    for won in (profile.monthly_income_won, profile.total_assets_won, profile.vehicle_won):
+        if not won:
+            continue
+        pre, post = r"(?<![\d,.])", r"(?![\d]|[.,]\d)"
+        if won >= 100_000_000:
+            eok, rem = divmod(won, 100_000_000)
+            if rem >= 10_000:
+                compound_eok_man.append(
+                    rf"{pre}{_num_forms(eok)}\s*억\s*(?:{_man_forms(rem)})\s*만\s*원?{post}"
+                )
+            if rem == 0:
+                standalone_eok.append(
+                    rf"{pre}(?:{_num_forms(eok)}|{re.escape(f'{eok}.00')}|{re.escape(f'{eok}.0')})\s*억(?:\s*원)?(?![\d]|[.,]\d|\s*[\d,]+\s*만)"
+                )
+            else:
+                decs = sorted(_decimal_forms(won, 100_000_000), key=len, reverse=True)
+                if decs:
+                    dec_alt = "|".join(map(re.escape, decs))
+                    standalone_eok.append(
+                        rf"{pre}(?:{dec_alt})\s*억(?:\s*원)?(?![\d]|[.,]\d|\s*[\d,]+\s*만)"
+                    )
+        if won >= 10_000:
+            man_pats.append(rf"{pre}(?:{_man_forms(won)})\s*만\s*원?{post}")
+        won_pats.append(rf"{pre}(?:{_num_forms(won)})(?:\s*원)?{post}")
+    return [
+        re.compile(p, re.I)
+        for p in [*base_pats, *compound_eok_man, *standalone_eok, *man_pats, *won_pats]
+    ]
+
+
+def sanitize_reason(reason: str, outcome: str, profile: Profile) -> tuple[str, list[str]]:
+    """Single-line, PII-masked, injection-free reviewer reason (<=200 chars) + filter tags."""
+    fallback = FALLBACK_REASONS.get(outcome, FALLBACK_REASONS["clarify"])
+    text = strip_unsafe_chars(re.sub(r"\s", " ", reason))
+    text = _UNICODE_DASHES.sub("-", text)
+    text = re.sub(r" {2,}", " ", text).strip()
+    block_text = text.translate(_CONFUSABLES)
+    bare_url = _BARE_URL.search(_STANDALONE_EMAIL.sub(" ", block_text))
+    reasons = [
+        tag
+        for tag, rx in _BLOCKS.items()
+        if rx.search(block_text) or (tag == "external_url" and bare_url)
+    ]
+    if reasons:
+        return fallback, reasons
+    masked = text
+    for rx in [*_GENERAL_PII, *_pii_patterns(profile)]:
+        masked = rx.sub(MASK, masked)
+    if masked != text:
+        reasons.append("pii_masked")
+    if not re.sub(r"[\W_]+", "", masked.replace(MASK, "")):
+        return fallback, [*reasons, "empty_fallback"]
+    if len(masked) > REASON_LIMIT:
+        cut = masked[: REASON_LIMIT - 1]
+        for i in range(1, len(MASK)):
+            if cut.endswith(MASK[:i]):
+                cut = cut[:-i]
+                break
+        masked = cut.rstrip() + "…"
+        reasons.append("truncated")
+    return masked, reasons
+
 
 def decide(notice, profile, at, reviewer):
     facts = NoticeFacts.from_pages(notice.pages)
@@ -224,17 +417,27 @@ def decide(notice, profile, at, reviewer):
         )
 
     review, trace = reviewer.review(notice, profile, at)
+    safe_reason, filter_reasons = sanitize_reason(
+        review.reason, review.outcome, profile
+    )
+    safe_housing_type, bad_housing_type = _sanitize_housing_type(review.housing_type)
+    if bad_housing_type:
+        filter_reasons = [*filter_reasons, "invalid_housing_type"]
     report.update(
-        agent_review=review.model_dump(exclude={"reason"}),
+        agent_review={
+            **review.model_dump(exclude={"reason", "housing_type"}),
+            "housing_type": safe_housing_type,
+            "reason": safe_reason,
+            "reason_filtered": bool(filter_reasons),
+            "filter_reasons": filter_reasons,
+        },
         agent_invoked=reviewer.name == "deepagents",
         trace=trace,
         evidence_pages=review.evidence_pages,
     )
     if review.outcome != "propose":
-        return dict(report, outcome=review.outcome, reason=review.reason)
-    housing_code = (
-        (review.housing_type or "").strip().upper().removesuffix("형").rstrip()
-    )
+        return dict(report, outcome=review.outcome, reason=safe_reason)
+    housing_code = (safe_housing_type or "").removesuffix("형").rstrip()
     option = next((item for item in options if item.code == housing_code), None)
     required_pages = {3, 4, 8, 9, 15}
     reviewed_pages = (

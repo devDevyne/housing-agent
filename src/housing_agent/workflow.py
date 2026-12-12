@@ -9,7 +9,7 @@ from pathlib import Path
 from housing_agent.artifacts import write_artifacts
 from housing_agent.domain import KST, Event, Notice, NoticeFacts, Profile
 from housing_agent.mock_server import submit
-from housing_agent.review import decide
+from housing_agent.review import decide, strip_unsafe_chars
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS state (
@@ -338,17 +338,35 @@ def _build_trace(db, row):
 
 
 def _md_cell(value) -> str:
-    return str(value).replace("\n", " ").replace("|", "\\|")
+    text = (
+        str(value)
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .replace("\u2028", " ")
+        .replace("\u2029", " ")
+    )
+    return (
+        strip_unsafe_chars(text)
+        .replace("\\", "\\\\")
+        .replace("|", "\\|")
+        .replace("<", "&lt;")
+        .replace("`", "\\`")
+        .replace("[", "\\[")
+        .replace("]", "\\]")
+    )
 
 
 def format_traces_markdown(payload: dict) -> str:
     """Format exported traces and summary counts into concise Markdown."""
     summary = payload["summary"]
     outcomes = (
-        ", ".join(f"`{k}` {v}건" for k, v in summary["outcomes"].items()) or "없음"
+        ", ".join(f"`{_md_cell(k)}` {v}건" for k, v in summary["outcomes"].items())
+        or "없음"
     )
     draft_statuses = (
-        ", ".join(f"`{k}` {v}건" for k, v in summary["draft_statuses"].items())
+        ", ".join(
+            f"`{_md_cell(k)}` {v}건" for k, v in summary["draft_statuses"].items()
+        )
         or "없음"
     )
     lines = [
@@ -399,11 +417,15 @@ def format_traces_markdown(payload: dict) -> str:
         if tool_calls:
             notes.append(f"도구 호출 {len(tool_calls)}회")
         if draft and draft.get("receipt"):
-            notes.append(f"모의 접수번호 `{draft['receipt']}`")
+            notes.append(f"모의 접수번호 `{_md_cell(draft['receipt'])}`")
         if draft and draft.get("rejection"):
             notes.append(f"거절 사유: {_md_cell(draft['rejection'])}")
+        review = result.get("agent_review") or {}
+        if review.get("reason"):
+            label = "판단 근거(필터링됨)" if review.get("reason_filtered") else "판단 근거"
+            notes.append(f"{label}: {_md_cell(review['reason'])}")
         if notes:
-            details.append(f"- `{entry['event_id']}`: " + " · ".join(notes))
+            details.append(f"- `{_md_cell(entry['event_id'])}`: " + " · ".join(notes))
 
     if details:
         lines.extend(["", "## 상세 내역", "", *details])
