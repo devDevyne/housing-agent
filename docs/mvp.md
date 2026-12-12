@@ -48,7 +48,8 @@ flowchart TD
 
 | 구성 | 역할 | 코드 |
 | --- | --- | --- |
-| CLI | 이벤트 재생, 신청 의사, 승인·거절, 실행 기록 조회·일괄 내보내기(`export-traces`), 모의 서버 시작을 제공한다. | [cli.py](../src/housing_agent/cli.py) |
+| CLI | 이벤트 재생, 신청 의사, 승인·거절, 실행 기록 조회·일괄 내보내기(`export-traces`), 실공고 알림 조회(`fetch-notices`), 모의 서버 시작을 제공한다. | [cli.py](../src/housing_agent/cli.py) |
+| 실공고 수집 | 마이홈포털 `HWSPR02` OpenAPI(실호출) 또는 로컬 JSON 스냅샷(`--offline`)에서 공고를 조회해 조건 필터링과 `seen_notices` 중복 알림 억제를 수행한다. | [notices.py](../src/housing_agent/notices.py) |
 | 사전 검토 | 페이지별 텍스트에서 금액·날짜·주택형을 읽고, 접수기간과 프로필을 대조한다. 명확한 불일치와 누락은 모델 호출 전에 처리한다. | [domain.py](../src/housing_agent/domain.py) · [review.py](../src/housing_agent/review.py) |
 | Deep Agents | 공고와 프로필을 조회해 제안·확인 필요·생략 여부, 후보 주택형, 근거 페이지를 반환한다. OpenRouter 연결에서는 구조화된 결과도 도구 호출로 받는다. | [review.py](../src/housing_agent/review.py) |
 | 제출 워크플로 | 이벤트와 신청서 상태를 저장하고, 검토된 신청서에 전달된 승인을 확인한 뒤 로컬 서버로 제출한다. | [workflow.py](../src/housing_agent/workflow.py) |
@@ -108,7 +109,8 @@ OpenRouter의 `nvidia/nemotron-3.5-lightning:free`를 실제 호출해 가상 �
 
 ## 6. 현재 범위
 
-- 상태 DB 하나가 **신청자 프로필 한 명과 공고 한 건의 버전 이력**을 관리한다. 입력은 로컬 이벤트와 지정된 형식으로 정리한 PDF 페이지 텍스트다.
+- `fetch-notices`는 공공데이터포털 마이홈포털 `HWSPR02` 목록과 [오프라인 스냅샷](../examples/api/myhome_notices.json)을 사용해 **지역·공급유형·최소 보증금/월세·일정 기준 1차 공고 탐색 및 신규 알림 중복 억제**를 수행한다. 세부 주택형·소득·자산 자격 검토는 공고 원문 URL 확인 후 `replay` 워크플로로 이어진다.
+- 상태 DB 하나가 **신청자 프로필 한 명, 공고 한 건의 버전 이력, 그리고 확인한 API 공고(`seen_notices`) 목록**을 관리한다. 입력은 로컬 이벤트와 지정된 형식으로 정리한 PDF 페이지 텍스트, 그리고 `HWSPR02` 공고 목록이다.
 - 사전 검토는 **소득이 있는 미혼·무자녀 1인 청년의 기본 임대조건** 범위에 한정된다. 지역은 희망 지역 선호로 사용하며, 판정은 입력된 프로필과 예제 공고의 비교 결과다.
 - 공고 자료의 바탕은 [LH 공개 PDF](https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421)다. 정정 예제의 변경 일정과 신청자 프로필은 가상이며, 제출 대상으로 연결된 시스템은 루프백의 모의 접수 서버다. 실제 LH 접수와 자격 심사는 LH 공식 절차에 따른다.
 - 실호출 시 모델은 도구로 가상 프로필의 검토 항목을 읽는다. 이 저장소의 실호출·데모에 사용하는 데이터는 가상 신청자 기준이며, API 키는 Git에서 제외된 `.env`로 설정한다.

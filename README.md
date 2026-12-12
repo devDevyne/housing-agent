@@ -80,6 +80,21 @@ LANGSMITH_PROJECT=housing-agent
 
 `--offline` 실행에서는 모델을 호출하지 않으므로 외부 트레이싱 전송 없이 로컬 SQLite에만 실행 기록을 저장합니다.
 
+### 실공고 목록 조회 · 조건 매칭 알림 (`fetch-notices`)
+
+[공공데이터포털 마이홈포털 공공주택 모집공고 조회 API(`HWSPR02`)](https://www.data.go.kr/data/15108420/openapi.do)를 호출해 전국 LH·지방공사 모집공고 중 사용자 조건(희망 지역·공급 유형·보증금/월세 상한·마감 전 일정)에 맞는 신규·정정 공고만 추려 보여줍니다.
+
+- **오프라인 스냅샷 테스트** (`API 키 불필요`):
+  ```sh
+  uv run housing-agent --db tmp/demo.sqlite fetch-notices --offline --as-of 2026-12-12
+  ```
+- **실공고 API 호출**: `.env`에 `DATA_GO_KR_SERVICE_KEY=<발급 인증키>`를 입력한 뒤 실행합니다(엔드포인트 기본값 내장, 선택적으로 `DATA_GO_KR_HWSPR02_URL` 지정 가능).
+  ```sh
+  uv run housing-agent --db tmp/live.sqlite fetch-notices --max-pages 3
+  uv run housing-agent --db tmp/live.sqlite fetch-notices --region 하남시 --supply-type all
+  ```
+- **중복 알림 억제 및 범위**: 상태 DB(`--db`)에 저장된 최신 프로필을 우선 사용하며, 이미 확인한 공고는 `seen_notices` 테이블에 기록해 동일 공고 재알림을 막습니다(`정정공고`/`일정 변경` 시 다시 알림). API 목록은 단지별 최소 보증금·월세 기준 1차 탐색 결과이며, 세부 주택형·자격 검토는 공식 공고 URL 확인 후 `replay` 워크플로로 진행합니다.
+
 ## 실행 사례
 
 7개 예제 이벤트(`01`~`07`)로 핵심 판단·승인·거절·마감 흐름을 재현하고 `export-traces`로 제출용 JSON·Markdown 아티팩트를 생성할 수 있습니다.
