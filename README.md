@@ -23,10 +23,10 @@ uv run housing-agent serve-mock
 ```sh
 uv run housing-agent replay examples/events/01-published.json --offline
 uv run housing-agent replay examples/events/02-budget.json --offline
-uv run housing-agent apply budget-increased
+uv run housing-agent apply budget-increased --out tmp/briefing
 ```
 
-첫 이벤트는 보증금 한도 때문에 `silent`로 끝납니다. 다음 이벤트에서는 부천상동 16A형이 `propose`로 표시되고, `apply`는 검토할 신청서와 ID를 출력합니다. 내용을 확인한 후 해당 ID로 승인합니다.
+첫 이벤트는 보증금 한도 때문에 `silent`로 끝납니다. 다음 이벤트에서는 부천상동 16A형이 `propose`로 표시되며, 공고 근거에 기반한 제출서류 체크리스트·전환보증금 비교·일정 브리핑(`artifacts`)이 함께 생성됩니다. `apply`는 검토할 신청서와 ID를 출력하고, `--out <디렉터리>`를 지정하면 바로 활용할 수 있는 `briefing.md`와 `schedule.ics`(캘린더 파일)를 저장합니다. 내용을 확인한 후 해당 ID로 승인합니다.
 
 ```sh
 uv run housing-agent approve <신청서_ID>
@@ -126,6 +126,7 @@ uv run housing-agent --db .demo.sqlite export-traces --out tmp/traces
 | 자격 미달 (`06`) | `06-savings-unavailable.json`에서 청약저축 증명 불가(`silent`)를 확인합니다. |
 | 마감 경과 (`07`) | `07-after-close.json`에서 내용 변경 없이 마감 시각 통과 시 `window_changed`로 `silent` 전환을 확인합니다. |
 | 실행 기록 내보내기 | `export-traces --out tmp/traces`로 `traces.json`과 요약 `traces.md`를 한 번에 생성합니다. |
+| 실전 청약 산출물 내보내기 | `apply <이벤트_ID> --out tmp/briefing`으로 근거 페이지가 연결된 `briefing.md`(체크리스트·전환보증금 비교·일정)와 `schedule.ics`를 생성합니다. |
 
 ```sh
 uv run pytest -q

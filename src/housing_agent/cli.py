@@ -42,6 +42,13 @@ def parser():
         child.add_argument("id")
         if cmd == "reject":
             child.add_argument("--reason", required=True)
+        if cmd == "apply":
+            child.add_argument(
+                "--out",
+                type=Path,
+                default=None,
+                help="briefing.md와 schedule.ics를 저장할 디렉터리",
+            )
     export_cmd = commands.add_parser(
         "export-traces", help="저장된 실행 기록을 제출용 JSON·Markdown으로 내보내기"
     )
@@ -108,7 +115,7 @@ def main():
             )
             result = workflow.replay(args.event, args.profile, reviewer)
         elif args.command == "apply":
-            result = workflow.want_to_apply(args.id)
+            result = workflow.want_to_apply(args.id, output_dir=args.out)
         elif args.command == "approve":
             result = workflow.approve(args.id)
         elif args.command == "reject":

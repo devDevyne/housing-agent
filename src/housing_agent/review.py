@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from housing_agent.artifacts import build_artifacts
 from housing_agent.domain import (
     CHECK_LABELS,
     KST,
@@ -280,5 +281,6 @@ def decide(notice, profile, at, reviewer):
         reason=reason,
         evidence_pages=sorted(required_pages | set(review.evidence_pages)),
         application=application,
+        artifacts=build_artifacts(facts, option, profile),
         can_approve_now=window == "open",
     )

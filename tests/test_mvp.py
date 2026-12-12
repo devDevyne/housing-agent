@@ -16,6 +16,8 @@ from langchain_core.language_models.fake_chat_models import FakeMessagesListChat
 from langchain_core.messages import AIMessage
 
 from housing_agent import cli, mock_server, workflow
+from housing_agent.artifacts import build_artifacts
+from housing_agent.domain import NoticeFacts, Profile
 from housing_agent.mock_server import make_server
 from housing_agent.notices import (
     fetch_and_match_notices,
@@ -818,3 +820,194 @@ def test_fetch_notices_realerts_when_before_open_becomes_open_and_migrates_legac
     )
     assert legacy_opened["new_alert_count"] == 1
     assert legacy_opened["matched_notices"][0]["alert_type"] == "opened"
+
+
+def notice_pages(name="original.json"):
+    data = json.loads((EXAMPLES / "notice" / name).read_text(encoding="utf-8"))
+    return {int(page): text for page, text in data["pages"].items()}
+
+
+def artifact_profile(**changes):
+    data = json.loads((EXAMPLES / "profile.json").read_text(encoding="utf-8"))
+    return Profile.model_validate({**data, "max_deposit_won": 50_000_000, **changes})
+
+
+def scenarios(artifacts):
+    return {s["name"]: s for s in artifacts["conversion"]["scenarios"]}
+
+
+PII = (
+    "가상 신청자 김하나",
+    "2000-04-08",
+    "birth_date",
+    "monthly_income",
+    "total_assets",
+    "vehicle_won",
+    "applicant_alias",
+    "3100000",
+    "65000000",
+)
+
+
+def test_propose_artifacts_are_grounded_and_private(tmp_path):
+    agent = workflow.Workflow(tmp_path / "state.sqlite")
+    report = propose(agent)
+    artifacts = report["artifacts"]
+    assert set(artifacts) == {"checklist", "conversion", "schedule", "evidence_pages"}
+    assert artifacts["evidence_pages"] == [3, 5, 15, 16]
+    assert report["evidence_pages"] == [3, 4, 8, 9, 15]
+    assert {entry["evidence_page"] for entry in artifacts["checklist"]} == {16}
+    items = [entry["item"] for entry in artifacts["checklist"]]
+    assert items[0].startswith("발급·제출 조건: 공고일 2026-12-07 이후 발급분")
+    assert items[1:] == [
+        "개인정보 수집·이용·제공 동의서",
+        "주민등록표등본",
+        "주민등록표초본",
+        "가족관계증명서(상세)",
+        "소득·재직 증빙서류(소득 있는 청년)",
+        "주택청약종합저축 가입사실증명서(입주 전, 9쪽 연계)",
+    ]
+    assert [(e["title"], e["start"], e["end"], e["all_day"]) for e in artifacts["schedule"]] == [
+        ("인터넷 접수기간", "2026-12-21T10:00:00+09:00", "2026-12-23T16:00:00+09:00", False),
+        ("서류제출대상자 발표", "2027-01-07T14:00:00+09:00", None, False),
+        ("서류접수기간", "2027-01-07", "2027-01-13", True),
+        ("당첨자 발표", "2027-05-14T14:00:00+09:00", None, False),
+    ]
+    assert {e["evidence_page"] for e in artifacts["schedule"]} == {15}
+    text = json.dumps(artifacts, ensure_ascii=False)
+    assert not [word for word in PII if word in text]
+    assert agent.trace(report["event_id"])["result"]["artifacts"] == artifacts
+
+
+def test_conversion_math_uses_floor_won_and_budget_fit():
+    facts = NoticeFacts.from_pages(notice_pages())
+    option = facts.options[0]
+    assert (option.code, option.deposit_won, option.rent_won) == ("16A", 43_844_000, 182_680)
+    conversion = build_artifacts(facts, option, artifact_profile())["conversion"]
+    assert conversion["evidence_pages"] == [3, 5]
+    by_name = scenarios({"conversion": conversion})
+    # rent change = floor(deposit delta * annual rate / 12); limits: rent -60%, deposit -60%, 1M steps
+    assert by_name["base"] | {"name": ""} == {
+        "name": "", "deposit_won": 43_844_000, "rent_won": 182_680,
+        "deposit_delta_won": 0, "rent_delta_won": 0,
+    }  # fmt: skip
+    # 21M x 6.0% / 12 = 105,000 <= 60% of 182,680 (109,608); 22M gives 110,000 > limit
+    assert (by_name["max_deposit_increase"]["deposit_won"], by_name["max_deposit_increase"]["rent_won"]) == (64_844_000, 77_680)
+    # 26M <= 60% of 43,844,000 (26,306,400); 26M x 3.5% / 12 = 75,833.33 -> 75,833
+    assert (by_name["max_deposit_decrease"]["deposit_won"], by_name["max_deposit_decrease"]["rent_won"]) == (17_844_000, 258_513)
+    # budget 50M deposit: 6M step (49,844,000) lowers rent by 30,000
+    assert (by_name["budget_recommended"]["deposit_won"], by_name["budget_recommended"]["rent_won"]) == (49_844_000, 152_680)
+
+    # budget below base deposit: best step lowers deposit; rent rises by floor(1M x 3.5% / 12) = 2,916
+    tight = scenarios(build_artifacts(facts, option, artifact_profile(max_deposit_won=43_000_000)))
+    assert (tight["budget_recommended"]["deposit_won"], tight["budget_recommended"]["rent_won"]) == (42_844_000, 185_596)
+    # tight rent cap forces the max-increase end; deposit cap picks the highest step that fits
+    capped = scenarios(build_artifacts(facts, option, artifact_profile(max_deposit_won=70_000_000, max_rent_won=100_000)))
+    assert capped["budget_recommended"]["rent_won"] == 77_680
+    # no step fits the budget -> scenario omitted, never invented
+    none = scenarios(build_artifacts(facts, option, artifact_profile(max_rent_won=1_000)))
+    assert "budget_recommended" not in none and {"base", "max_deposit_increase"} <= set(none)
+
+
+def test_minimal_notice_without_optional_pages_still_parses(tmp_path):
+    pages = {page: text for page, text in notice_pages().items() if page in {3, 4, 8, 9, 15}}
+    pages[15] = pages[15].splitlines()[0]
+    facts = NoticeFacts.from_pages(pages)
+    assert (facts.conversion, facts.documents, facts.document_note, facts.milestones) == (None, [], None, [])
+    artifacts = build_artifacts(facts, facts.options[0], artifact_profile())
+    assert artifacts["conversion"] == {"available": False, "scenarios": [], "evidence_pages": []}
+    assert artifacts["checklist"] == []
+    assert [entry["title"] for entry in artifacts["schedule"]] == ["인터넷 접수기간"]
+    assert artifacts["evidence_pages"] == [3, 15]
+
+    notice = json.loads((EXAMPLES / "notice" / "original.json").read_text(encoding="utf-8"))
+    notice["pages"] = {str(page): text for page, text in pages.items()}
+    (tmp_path / "notice.json").write_text(json.dumps(notice, ensure_ascii=False))
+    agent = workflow.Workflow(tmp_path / "state.sqlite")
+    for event in (
+        {"id": "m1", "type": "notice.published", "at": "2026-12-21T11:00:00+09:00", "notice": "notice.json"},
+        {"id": "m2", "type": "profile.updated", "at": "2026-12-21T11:01:00+09:00", "changes": {"max_deposit_won": 50_000_000}},
+    ):  # fmt: skip
+        (tmp_path / f"{event['id']}.json").write_text(json.dumps(event))
+        report = agent.replay(tmp_path / f"{event['id']}.json", EXAMPLES / "profile.json", ReplayReviewer())
+    assert report["outcome"] == "propose"
+    assert report["artifacts"] == artifacts
+    assert agent.want_to_apply("m2", output_dir=tmp_path / "out")["artifacts"] == artifacts
+
+
+def run_cli(monkeypatch, capsys, db_path, *args):
+    monkeypatch.setattr(sys, "argv", ["housing-agent", "--db", str(db_path), *args])
+    assert cli.main() == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def unfolded_ics(path):
+    raw = path.read_bytes()
+    assert raw.endswith(b"\r\n") and b"\n" not in raw.replace(b"\r\n", b"")
+    assert all(len(line) <= 75 for line in raw.split(b"\r\n"))
+    return raw.decode().replace("\r\n ", "").split("\r\n")[:-1]
+
+
+def test_apply_out_writes_briefing_and_valid_ics_idempotently(tmp_path, monkeypatch, capsys):
+    db_path, out = tmp_path / "state.sqlite", tmp_path / "out"
+    agent = workflow.Workflow(db_path)
+    propose(agent)
+    first = run_cli(monkeypatch, capsys, db_path, "apply", "budget-increased", "--out", str(out))
+    assert Path(first["briefing_path"]) == out / "briefing.md"
+    assert Path(first["ics_path"]) == out / "schedule.ics"
+    assert first["artifacts"]["evidence_pages"] == [3, 5, 15, 16]
+    assert set(first["application"]) == {
+        "applicant_alias", "category", "closes_at", "code", "complex_name", "deposit_won",
+        "notice_id", "notice_version", "opens_at", "rent_won", "simulated_revision", "source_url",
+    }  # fmt: skip
+
+    briefing = (out / "briefing.md").read_text(encoding="utf-8")
+    assert "2026-12-23 16:00 (KST)" in briefing
+    assert "주민등록표등본 (16쪽)" in briefing and "152,680원" in briefing
+    lines = unfolded_ics(out / "schedule.ics")
+    assert lines[:2] == ["BEGIN:VCALENDAR", "VERSION:2.0"] and lines[-1] == "END:VCALENDAR"
+    assert lines.count("BEGIN:VEVENT") == lines.count("END:VEVENT") == 4
+    uids = [line for line in lines if line.startswith("UID:")]
+    assert len(set(uids)) == 4
+    for prop in ("DTSTAMP:20261221T020100Z", "DTSTART:20261221T010000Z", "DTEND:20261223T070000Z",
+                 "DTSTART;VALUE=DATE:20270107", "DTEND;VALUE=DATE:20270114",
+                 "DTSTART:20270107T050000Z", "DTEND:20270107T060000Z"):  # fmt: skip
+        assert prop in lines
+    summary = next(line for line in lines if line.startswith("DESCRIPTION:"))
+    assert "fileid=69791421" in summary and "15쪽" in summary
+    snapshot = {p.name: p.read_bytes() for p in out.iterdir()}
+    text = briefing + (out / "schedule.ics").read_text(encoding="utf-8")
+    assert not [word for word in PII if word in text]
+
+    second = run_cli(monkeypatch, capsys, db_path, "apply", "budget-increased", "--out", str(out))
+    assert second == first
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == snapshot
+    # existing draft re-run into a new directory also works
+    other = run_cli(monkeypatch, capsys, db_path, "apply", "budget-increased", "--out", str(tmp_path / "other"))
+    assert (tmp_path / "other" / "schedule.ics").read_bytes() == snapshot["schedule.ics"]
+    assert other["id"] == first["id"]
+
+
+def test_correction_updates_artifacts_briefing_and_ics(tmp_path, monkeypatch, capsys):
+    db_path, out = tmp_path / "state.sqlite", tmp_path / "out"
+    agent = workflow.Workflow(db_path)
+    propose(agent)
+    agent.want_to_apply("budget-increased")
+    corrected = replay(agent, "03-correction.json")
+    window = corrected["artifacts"]["schedule"][0]
+    assert window["end"] == "2026-12-22T16:00:00+09:00"
+    result = run_cli(monkeypatch, capsys, db_path, "apply", "correction-v2", "--out", str(out))
+    assert result["artifacts"]["schedule"][0]["end"] == "2026-12-22T16:00:00+09:00"
+    assert "2026-12-22 16:00 (KST)" in (out / "briefing.md").read_text(encoding="utf-8")
+    lines = unfolded_ics(out / "schedule.ics")
+    assert "DTEND:20261222T070000Z" in lines
+    assert "DTEND:20261223T070000Z" not in lines
+    assert any("데모용 정정 공고" in line for line in lines if line.startswith("DESCRIPTION:"))
+
+
+def test_apply_without_out_adds_artifacts_only(tmp_path):
+    agent = workflow.Workflow(tmp_path / "state.sqlite")
+    draft = agent.want_to_apply(propose(agent)["event_id"])
+    assert draft["artifacts"]["evidence_pages"] == [3, 5, 15, 16]
+    assert "briefing_path" not in draft and "ics_path" not in draft
+    assert not list(tmp_path.glob("*.md")) and not list(tmp_path.glob("*.ics"))
