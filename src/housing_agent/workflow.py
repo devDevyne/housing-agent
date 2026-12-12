@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
+from housing_agent.artifacts import write_artifacts
 from housing_agent.domain import KST, Event, Notice, NoticeFacts, Profile
 from housing_agent.mock_server import submit
 from housing_agent.review import decide
@@ -191,13 +192,13 @@ class Workflow:
             )
             return report
 
-    def want_to_apply(self, event_id):
+    def want_to_apply(self, event_id, output_dir: Path | None = None):
         with transaction(self.path) as db:
             previous = db.execute(
                 "SELECT * FROM drafts WHERE event_id = ?", (event_id,)
             ).fetchone()
             if previous:
-                return public_draft(previous)
+                return draft_with_artifacts(db, previous, output_dir)
             state = db.execute("SELECT latest_event FROM state").fetchone()
             if not state or event_id != state["latest_event"]:
                 raise ValueError("현재 유효한 신청 제안 ID를 사용하세요.")
@@ -219,7 +220,7 @@ class Workflow:
                 "INSERT INTO drafts (id, event_id, status, application) VALUES (?, ?, 'awaiting_approval', ?)",
                 (draft_id, event_id, encode(result["application"])),
             )
-            return public_draft(get_draft(db, draft_id))
+            return draft_with_artifacts(db, get_draft(db, draft_id), output_dir)
 
     def reject(self, draft_id, reason):
         with transaction(self.path) as db:
@@ -413,6 +414,26 @@ def get_draft(db, draft_id):
     draft = db.execute("SELECT * FROM drafts WHERE id = ?", (draft_id,)).fetchone()
     if draft is None:
         raise ValueError("신청서를 찾을 수 없습니다.")
+    return draft
+
+
+def draft_with_artifacts(db, row, output_dir):
+    """Public draft plus artifacts derived from the proposing event's stored result."""
+    draft = public_draft(row)
+    saved = db.execute(
+        "SELECT result FROM events WHERE id = ?", (row["event_id"],)
+    ).fetchone()
+    result = json.loads(saved["result"])
+    artifacts = result.get("artifacts")
+    if artifacts:
+        draft["artifacts"] = artifacts
+    if output_dir is not None:
+        if not artifacts:
+            raise ValueError("이 신청서에는 저장된 안내 자료가 없습니다. 이벤트를 다시 재생하세요.")
+        stamp = datetime.fromisoformat(result["event_time"])
+        draft.update(
+            write_artifacts(Path(output_dir), draft["application"], artifacts, stamp)
+        )
     return draft
 
 

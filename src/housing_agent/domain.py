@@ -71,6 +71,51 @@ class HousingType(BaseModel):
     rent_won: int
 
 
+class ConversionTerms(BaseModel):
+    """Deposit<->rent conversion terms from notice page 5; rates in per-mille (6.0% = 60)."""
+
+    unit_won: PositiveInt
+    increase_permille: PositiveInt
+    decrease_permille: PositiveInt
+    max_rent_cut_pct: NonNegativeInt
+    max_deposit_cut_pct: NonNegativeInt
+
+
+class Milestone(BaseModel):
+    name: str
+    start: AwareDatetime
+    end: AwareDatetime | None = None
+    all_day: bool = False
+
+
+TIMESTAMP = r"\d{4}-\d\d-\d\d(?: \d\d:\d\d)?"
+MILESTONE_NAMES = ("서류제출대상자 발표", "서류접수기간", "당첨자 발표")
+CONVERSION_PATTERNS = (
+    r"전환 단위 ([\d,]+)원",
+    r"보증금 증액[^\n]*?연 (\d+\.\d)%",
+    r"보증금 감액[^\n]*?연 (\d+\.\d)%",
+    r"월 임대료 최대 (\d+)% 감액",
+    r"기본 보증금 최대 (\d+)% 감액",
+)
+
+
+def parse_conversion(text: str) -> ConversionTerms | None:
+    found = [re.search(pattern, text) for pattern in CONVERSION_PATTERNS]
+    if not all(found):
+        return None
+    unit, up, down, rent_cut, deposit_cut = (match[1] for match in found)
+    try:
+        return ConversionTerms(
+            unit_won=won(unit),
+            increase_permille=round(float(up) * 10),
+            decrease_permille=round(float(down) * 10),
+            max_rent_cut_pct=int(rent_cut),
+            max_deposit_cut_pct=int(deposit_cut),
+        )
+    except ValueError:  # zero unit/rate: treat as unavailable, never invent terms
+        return None
+
+
 class NoticeFacts(BaseModel):
     complex_name: str
     address: str
@@ -81,6 +126,11 @@ class NoticeFacts(BaseModel):
     vehicle_ceiling_won: int
     opens_at: AwareDatetime
     closes_at: AwareDatetime
+    # Optional, notice-grounded extras (pages 5, 15, 16); absent pages stay empty.
+    conversion: ConversionTerms | None = None
+    document_note: str | None = None
+    documents: list[str] = []
+    milestones: list[Milestone] = []
 
     @classmethod
     def from_pages(cls, pages: dict[int, str]):
@@ -109,7 +159,26 @@ class NoticeFacts(BaseModel):
             15, r"접수기간: ([\d-]+ \d\d:\d\d) ~ ([\d-]+ \d\d:\d\d)"
         )
 
+        milestones = []
+        for label in MILESTONE_NAMES:
+            match = re.search(rf"{label}: ({TIMESTAMP})(?: ~ ({TIMESTAMP}))?", pages.get(15, ""))
+            if match:
+                start, end = match.groups()
+                milestones.append(
+                    Milestone(
+                        name=label,
+                        start=datetime.fromisoformat(start).replace(tzinfo=KST),
+                        end=end and datetime.fromisoformat(end).replace(tzinfo=KST),
+                        all_day=" " not in start,
+                    )
+                )
+        lines = [line.strip() for line in pages.get(16, "").splitlines() if line.strip()]
+
         return cls(
+            conversion=parse_conversion(pages.get(5, "")),
+            document_note=" / ".join(x for x in lines if not x.startswith("- ")) or None,
+            documents=[x.removeprefix("- ") for x in lines if x.startswith("- ")],
+            milestones=milestones,
             complex_name=name,
             address=address,
             options=[
