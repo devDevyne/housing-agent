@@ -339,7 +339,7 @@ def fetch_and_match_notices(
     effective_as_of = as_of or datetime.now(KST).date()
     profile = load_effective_profile(db_path, profile_path)
     target_region = (
-        region if region is not None else profile.preferred_region
+        region if region is not None else (profile.preferred_region or profile.target_regions[0])
     ).strip()
     target_supply = (supply_type or "").strip()
     use_offline = offline or fixture_path is not None

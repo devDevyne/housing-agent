@@ -10,6 +10,8 @@ from pydantic import (
     Field,
     NonNegativeInt,
     PositiveInt,
+    field_validator,
+    model_validator,
 )
 
 KST = ZoneInfo("Asia/Seoul")
@@ -32,7 +34,9 @@ class Profile(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     applicant_alias: str = Field(min_length=1)
-    preferred_region: str = Field(min_length=1)
+    preferred_region: str | None = None
+    preferred_regions: list[str] | None = None
+    preference_priority: Literal["min_deposit", "min_rent", "max_area"] = "min_deposit"
     max_deposit_won: NonNegativeInt
     max_rent_won: NonNegativeInt
     minimum_area_type: PositiveInt = 16
@@ -45,6 +49,34 @@ class Profile(BaseModel):
     total_assets_won: NonNegativeInt | None = None
     vehicle_won: NonNegativeInt | None = None
     savings_proof_available: bool | None = None
+
+    @field_validator("preferred_region")
+    @classmethod
+    def _strip_region(cls, value):
+        if value is not None and not (value := value.strip()):
+            raise ValueError("희망 지역은 비어 있을 수 없습니다.")
+        return value
+
+    @field_validator("preferred_regions")
+    @classmethod
+    def _clean_regions(cls, values):
+        if values is None:
+            return None
+        cleaned = [value.strip() for value in values]
+        if not cleaned or not all(cleaned):
+            raise ValueError("희망 지역 목록에 빈 항목이 있습니다.")
+        return list(dict.fromkeys(cleaned))
+
+    @model_validator(mode="after")
+    def _require_region(self):
+        if not self.target_regions:
+            raise ValueError("희망 지역(preferred_region 또는 preferred_regions)이 하나 이상 필요합니다.")
+        return self
+
+    @property
+    def target_regions(self) -> list[str]:
+        regions = [self.preferred_region] if self.preferred_region else []
+        return list(dict.fromkeys([*regions, *(self.preferred_regions or [])]))
 
 
 class Notice(BaseModel):
@@ -69,6 +101,22 @@ class HousingType(BaseModel):
     code: str
     deposit_won: int
     rent_won: int
+
+    @property
+    def area(self) -> int:
+        return int(self.code[:-1])
+
+
+# Deterministic option ranking shared by reviewers; ties fall through to the next key.
+PRIORITY_SORT_KEYS = {
+    "min_deposit": lambda o: (o.deposit_won, o.rent_won, -o.area),
+    "min_rent": lambda o: (o.rent_won, o.deposit_won, -o.area),
+    "max_area": lambda o: (-o.area, o.rent_won, o.deposit_won),
+}
+
+
+def sort_options(options: list[HousingType], priority: str) -> list[HousingType]:
+    return sorted(options, key=PRIORITY_SORT_KEYS[priority])
 
 
 class ConversionTerms(BaseModel):
@@ -120,6 +168,7 @@ class NoticeFacts(BaseModel):
     complex_name: str
     address: str
     options: list[HousingType]
+    student_options: list[HousingType] = []  # page 4 대학생 계층 rows; empty when absent
     birth_dates: tuple[date, date]
     income_ceiling_won: int
     assets_ceiling_won: int
@@ -148,6 +197,9 @@ class NoticeFacts(BaseModel):
         )
         if not rows:
             raise ValueError("3쪽에서 청년 기본 임대조건을 찾을 수 없습니다.")
+        student_rows = re.findall(
+            rf"(?m)^(\d+A) \| 보증금 {CURRENCY} \| 월세 {CURRENCY}$", pages.get(4, "")
+        )
         first_birth, last_birth = extract(
             8, r"청년 출생일 (\d{4}-\d\d-\d\d) ~ (\d{4}-\d\d-\d\d)"
         )
@@ -185,6 +237,10 @@ class NoticeFacts(BaseModel):
                 HousingType(code=code, deposit_won=won(deposit), rent_won=won(rent))
                 for code, deposit, rent in rows
             ],
+            student_options=[
+                HousingType(code=code, deposit_won=won(deposit), rent_won=won(rent))
+                for code, deposit, rent in student_rows
+            ],
             birth_dates=(
                 date.fromisoformat(first_birth),
                 date.fromisoformat(last_birth),
@@ -211,13 +267,15 @@ def won(value: str) -> int:
 
 
 def matching_options(facts: NoticeFacts, profile: Profile) -> list[HousingType]:
-    if profile.preferred_region not in facts.address:
+    if not any(region in facts.address for region in profile.target_regions):
         return []
+    # zero-income youth rent comes from the page-4 대학생 계층 table, never page 3.
+    candidates = facts.student_options if profile.monthly_income_won == 0 else facts.options
     return [
         option
-        for option in facts.options
+        for option in candidates
         if (
-            int(option.code[:-1]) >= profile.minimum_area_type
+            option.area >= profile.minimum_area_type
             and option.deposit_won <= profile.max_deposit_won
             and option.rent_won <= profile.max_rent_won
         )
