@@ -1,6 +1,6 @@
 """Notice-grounded practical artifacts: checklist, rent conversion, schedule, briefing, ICS.
 
-Only notice facts and the budget limits feed these; no profile PII is read or emitted.
+Only notice facts, budget limits, priority and the zero-income flag feed these; no profile PII is emitted.
 """
 
 from datetime import date, datetime, timedelta, timezone
@@ -48,7 +48,16 @@ def build_conversion(facts: NoticeFacts, option: HousingType, profile: Profile):
         if item["deposit_won"] <= profile.max_deposit_won
         and item["rent_won"] <= profile.max_rent_won
     ]
-    best = min(fits, key=lambda item: (item["rent_won"], item["deposit_won"]), default=None)
+    by_deposit = profile.preference_priority == "min_deposit"
+    best = min(
+        fits,
+        key=lambda item: (
+            (item["deposit_won"], item["rent_won"])
+            if by_deposit
+            else (item["rent_won"], item["deposit_won"])
+        ),
+        default=None,
+    )
     scenarios = [
         scenario("base", 0),
         scenario("max_deposit_increase", up),
@@ -98,12 +107,17 @@ def build_schedule(facts: NoticeFacts):
 
 
 def build_artifacts(facts: NoticeFacts, option: HousingType, profile: Profile):
+    zero_income = profile.monthly_income_won == 0
     notes = [facts.document_note] if facts.document_note else []
     checklist = [
-        {"item": item, "evidence_page": 16} for item in [*notes, *facts.documents]
+        {"item": item, "evidence_page": 16}
+        for item in [*notes, *facts.documents]
+        if not (zero_income and "소득 있는 청년" in item)
     ]
     conversion = build_conversion(facts, option, profile)
     pages = {3, 15} | set(conversion["evidence_pages"]) | ({16} if checklist else set())
+    if zero_income:
+        pages.add(4)
     return {
         "checklist": checklist,
         "conversion": conversion,
@@ -127,11 +141,12 @@ def _span(entry) -> str:
 
 def render_briefing(application: dict, artifacts: dict) -> str:
     base = f"보증금 {application['deposit_won']:,}원 / 월세 {application['rent_won']:,}원"
+    student = "대학생 계층" in application["category"]
     lines = [
         f"# {application['complex_name']} {application['code']}형 신청 브리핑",
         "",
         f"- 공고: {application['notice_id']} v{application['notice_version']}",
-        f"- 기본 임대조건: {base} (3쪽)",
+        f"- {'대학생 계층 임대조건' if student else '기본 임대조건'}: {base} ({4 if student else 3}쪽)",
         f"- 출처: {application['source_url']}",
         "- 모의 접수 도우미의 참고 자료이며 공식 자격 심사 결과가 아닙니다.",
         "",

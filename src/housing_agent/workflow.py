@@ -9,7 +9,11 @@ from pathlib import Path
 from housing_agent.artifacts import write_artifacts
 from housing_agent.domain import KST, Event, Notice, NoticeFacts, Profile
 from housing_agent.mock_server import submit
-from housing_agent.review import decide, strip_unsafe_chars
+from housing_agent.review import (
+    decide,
+    sanitize_rejection_history,
+    strip_unsafe_chars,
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS state (
@@ -118,9 +122,15 @@ class Workflow:
                 if changed:
                     notice = incoming
             else:
-                updated = Profile.model_validate(
-                    {**profile.model_dump(), **event.changes}
-                )
+                merged = {**profile.model_dump(), **event.changes}
+                # Setting one region field replaces the other instead of keeping a ghost region.
+                for new, old in (
+                    ("preferred_regions", "preferred_region"),
+                    ("preferred_region", "preferred_regions"),
+                ):
+                    if event.changes.get(new) is not None and old not in event.changes:
+                        merged[old] = None
+                updated = Profile.model_validate(merged)
                 changed = updated != profile
                 profile = updated
 
@@ -135,9 +145,15 @@ class Workflow:
 
             latest_event = state["latest_event"] if state else None
             if (changed or window_changed) and notice:
-                report = decide(notice, profile, event.at, reviewer)
-                current_draft = db.execute(
-                    "SELECT * FROM drafts WHERE event_id = ? AND status = 'awaiting_approval'",
+                report = decide(
+                    notice,
+                    profile,
+                    event.at,
+                    reviewer,
+                    rejection_history(db, profile),
+                )
+                latest_draft = db.execute(
+                    "SELECT id, status FROM drafts WHERE event_id = ?",
                     (latest_event,),
                 ).fetchone()
                 current_result = db.execute(
@@ -147,13 +163,19 @@ class Workflow:
                 previous = (
                     json.loads(current_result["result"]) if current_result else {}
                 )
-                same_proposal = report.get("application") is not None and report.get(
-                    "application"
-                ) == previous.get("application")
-                if current_draft and not same_proposal:
+                same_proposal = (
+                    report.get("application") is not None
+                    and report.get("application") == previous.get("application")
+                    and not (latest_draft and latest_draft["status"] == "rejected")
+                )
+                if (
+                    latest_draft
+                    and latest_draft["status"] == "awaiting_approval"
+                    and not same_proposal
+                ):
                     db.execute(
                         "UPDATE drafts SET status = 'superseded' WHERE id = ?",
-                        (current_draft["id"],),
+                        (latest_draft["id"],),
                     )
                 if same_proposal:
                     report = dict(
@@ -223,6 +245,8 @@ class Workflow:
             return draft_with_artifacts(db, get_draft(db, draft_id), output_dir)
 
     def reject(self, draft_id, reason):
+        if len(reason) > 1000:
+            raise ValueError("거절 사유는 1,000자 이하로 입력하세요.")
         with transaction(self.path) as db:
             draft = get_draft(db, draft_id)
             if draft["status"] == "rejected":
@@ -430,6 +454,27 @@ def format_traces_markdown(payload: dict) -> str:
     if details:
         lines.extend(["", "## 상세 내역", "", *details])
     return "\n".join(lines) + "\n"
+
+
+def rejection_history(db, profile):
+    """PII-free rejected-draft records for the reviewer; reasons are untrusted user text."""
+    rows = []
+    for row in db.execute(
+        "SELECT application, rejection FROM drafts WHERE status = 'rejected' ORDER BY rowid ASC"
+    ):
+        app = json.loads(row["application"])
+        rows.append(
+            {
+                "notice_id": app["notice_id"],
+                "notice_version": app["notice_version"],
+                "housing_type": app["code"],
+                "deposit_won": app["deposit_won"],
+                "rent_won": app["rent_won"],
+                "applicant_alias": app.get("applicant_alias"),
+                "reason": row["rejection"] or "",
+            }
+        )
+    return sanitize_rejection_history(rows, profile)
 
 
 def get_draft(db, draft_id):
