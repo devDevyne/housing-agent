@@ -44,6 +44,11 @@ def parser():
             child.add_argument("--reason", required=True)
         if cmd == "apply":
             child.add_argument(
+                "--notice",
+                default=None,
+                help="다중 공고 제안 이벤트에서 신청서를 생성할 공고 ID",
+            )
+            child.add_argument(
                 "--out",
                 type=Path,
                 default=None,
@@ -115,7 +120,9 @@ def main():
             )
             result = workflow.replay(args.event, args.profile, reviewer)
         elif args.command == "apply":
-            result = workflow.want_to_apply(args.id, output_dir=args.out)
+            result = workflow.want_to_apply(
+                args.id, output_dir=args.out, notice_id=args.notice
+            )
         elif args.command == "approve":
             result = workflow.approve(args.id)
         elif args.command == "reject":
