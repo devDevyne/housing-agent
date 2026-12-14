@@ -99,6 +99,10 @@ LANGSMITH_PROJECT=housing-agent
 
 7개 예제 이벤트(`01`~`07`)로 핵심 판단·승인·거절·마감 흐름을 재현하고 `export-traces`로 제출용 JSON·Markdown 아티팩트를 생성할 수 있습니다.
 
+- `housing-agent status [--json]`은 희망 조건, 확인이 필요한 항목, 공고와 신청서의 상태 및 다음 명령을 보여 줍니다. 알림 조회 이력이 있으면 조회 공고 수도 표시합니다.
+- `housing-agent history [--limit N] [--json]`은 이벤트와 신청서 목록을 시간순으로 표시합니다. `--limit`은 양수이며 각 목록의 최근 N건에 적용됩니다. 두 명령의 기본 출력은 텍스트이며 신청자 별칭, 자격 정보 원본, 거절 사유는 출력에서 제외합니다.
+- `trace`와 `export-traces`는 모델 ID, 실행 시간(ms), 토큰 사용량, 실행 ID, 외부 추적 참조를 표시합니다. 외부 추적을 활성화한 모델 호출에는 LangSmith 프로젝트와 실행 ID를 기록합니다.
+
 ```sh
 uv run housing-agent --db .demo.sqlite replay examples/events/01-published.json --offline
 uv run housing-agent --db .demo.sqlite replay examples/events/02-budget.json --offline

@@ -1,4 +1,5 @@
 import json
+import shlex
 import sqlite3
 import uuid
 from collections import Counter
@@ -7,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from housing_agent.artifacts import write_artifacts
-from housing_agent.domain import KST, Event, Notice, NoticeFacts, Profile
+from housing_agent.domain import CHECK_LABELS, KST, Event, Notice, NoticeFacts, Profile
 from housing_agent.mock_server import submit
 from housing_agent.review import (
     decide,
@@ -373,6 +374,109 @@ class Workflow:
             )
             return public_draft(get_draft(db, draft_id))
 
+    def status(self):
+        """Show current operational state using only public summary fields."""
+        with transaction(self.path) as db:
+            state = db.execute("SELECT profile, event_time FROM state").fetchone()
+            profile_summary = None
+            if state:
+                profile = Profile.model_validate_json(state["profile"])
+                profile_summary = {
+                    "target_regions": profile.target_regions,
+                    "preference_priority": profile.preference_priority,
+                    "max_deposit_won": profile.max_deposit_won,
+                    "max_rent_won": profile.max_rent_won,
+                    "minimum_area_type": profile.minimum_area_type,
+                    "missing_checks": [
+                        label for key, label in CHECK_LABELS.items()
+                        if getattr(profile, key) is None
+                    ],
+                }
+            drafts = [
+                _operation_draft(row)
+                for row in db.execute("SELECT * FROM drafts ORDER BY rowid")
+            ]
+            latest_drafts = {draft["notice_id"]: draft for draft in drafts}
+            notices = []
+            for row in db.execute("SELECT * FROM notices ORDER BY rowid"):
+                notice = Notice.model_validate_json(row["notice"])
+                facts = NoticeFacts.from_pages(notice.pages)
+                at = datetime.fromisoformat(
+                    (state["event_time"] if state else None) or row["updated_at"]
+                )
+                window = facts.application_window(at)
+                latest_event = row["latest_event"]
+                outcome = json.loads(row["latest_result"] or "{}").get("outcome")
+                next_command = _command_hint("trace", latest_event) if latest_event else None
+                draft = latest_drafts.get(notice.notice_id)
+                if draft and (
+                    draft["status"] in {"submission_pending", "submitted"}
+                    or draft["event_id"] == latest_event
+                ):
+                    if draft["status"] == "awaiting_approval" and window != "open":
+                        draft["next_command"] = _command_hint("trace", draft["event_id"])
+                    next_command = draft["next_command"]
+                elif latest_event and outcome == "propose" and window != "closed":
+                    target = shlex.quote(_text_cell(notice.notice_id))
+                    next_command = _command_hint(f"apply --notice={target}", latest_event)
+                notices.append({
+                    "notice_id": notice.notice_id,
+                    "version": notice.version,
+                    "complex_name": facts.complex_name,
+                    "latest_event": latest_event,
+                    "latest_outcome": outcome,
+                    "application_window": window,
+                    "updated_at": row["updated_at"],
+                    "next_command": next_command,
+                })
+            seen_count = 0
+            if db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'seen_notices'"
+            ).fetchone():
+                seen_count = db.execute("SELECT count(*) FROM seen_notices").fetchone()[0]
+            return {
+                "profile": profile_summary,
+                "notices": notices,
+                "drafts": drafts,
+                "draft_statuses": dict(sorted(Counter(d["status"] for d in drafts).items())),
+                "seen_notices_count": seen_count,
+            }
+
+    def history(self, limit: int | None = None):
+        """Return chronological summaries of the most recent events and drafts."""
+        if limit is not None and limit <= 0:
+            raise ValueError("--limit은 1 이상이어야 합니다.")
+        sql_limit = -1 if limit is None else min(limit, 2**63 - 1)
+        with transaction(self.path) as db:
+            events = []
+            for row in reversed(db.execute(
+                "SELECT * FROM events ORDER BY rowid DESC LIMIT ?",
+                (sql_limit,),
+            ).fetchall()):
+                report = json.loads(row["result"])
+                event = json.loads(row["input"])
+                notice_ids = []
+                for sub in report.get("notice_results", [report]):
+                    notice_id = sub.get("notice_id") or (sub.get("application") or {}).get("notice_id")
+                    if notice_id:
+                        notice_ids.append(notice_id)
+                events.append({
+                    "event_id": row["id"],
+                    "event_type": event.get("type"),
+                    "event_time": report.get("event_time", event.get("at")),
+                    "outcome": report.get("outcome"),
+                    "duplicate_count": row["duplicate_count"],
+                    "notice_ids": notice_ids,
+                })
+            drafts = [
+                _operation_draft(row)
+                for row in reversed(db.execute(
+                    "SELECT * FROM drafts ORDER BY rowid DESC LIMIT ?",
+                    (sql_limit,),
+                ).fetchall())
+            ]
+            return {"events": events, "drafts": drafts}
+
     def trace(self, event_id):
         with transaction(self.path) as db:
             event = db.execute(
@@ -434,6 +538,64 @@ class Workflow:
             "json_path": str(json_path),
             "markdown_path": str(md_path),
         }
+
+
+def _operation_draft(row):
+    status = row["status"]
+    if status in {"awaiting_approval", "submission_pending"}:
+        next_command = _command_hint("approve", row["id"])
+    else:
+        next_command = _command_hint("trace", row["event_id"])
+    return {
+        "draft_id": row["id"],
+        "event_id": row["event_id"],
+        "notice_id": row["notice_id"],
+        "housing_type": json.loads(row["application"]).get("code"),
+        "status": status,
+        "receipt": row["receipt"],
+        "next_command": next_command,
+    }
+
+
+def _text_cell(value):
+    return "-" if value is None else strip_unsafe_chars(" ".join(str(value).splitlines()))
+
+
+def _command_hint(command, identifier):
+    identifier = _text_cell(identifier)
+    separator = " -- " if identifier.startswith("-") else " "
+    return f"housing-agent {command}{separator}{shlex.quote(identifier)}"
+
+
+def _text_section(title, records):
+    lines = [title]
+    for record in records:
+        first, *rest = (
+            f"{key}={_text_cell(value)}" for key, value in record.items()
+        )
+        lines.append(f"  {first}")
+        for start in range(0, len(rest), 2):
+            lines.append("    " + "  |  ".join(rest[start:start + 2]))
+    return lines if records else [title, "  없음"]
+
+
+def format_status_text(payload):
+    profile = payload["profile"]
+    lines = _text_section("프로필", [profile] if profile else [])
+    lines.extend(_text_section("공고", payload["notices"]))
+    lines.extend(_text_section("신청서", payload["drafts"]))
+    counts = payload["draft_statuses"]
+    lines.extend(_text_section("신청서 상태 집계", [counts] if counts else []))
+    if payload["seen_notices_count"]:
+        lines.append(f"조회한 공고 수 {payload['seen_notices_count']}건")
+    return "\n".join(lines)
+
+
+def format_history_text(payload):
+    return "\n".join([
+        *_text_section("이벤트", payload["events"]),
+        *_text_section("신청서", payload["drafts"]),
+    ])
 
 
 def evaluate(db, event, notice, row, profile, changed, reviewer, history):
@@ -527,12 +689,40 @@ def summarize(results: list[dict]) -> dict:
         "proposed_notice_ids": proposed,
         "notice_results": results,
         "agent_invoked": any(r.get("agent_invoked") is True for r in results),
+        "metadata": _rollup_metadata(r.get("metadata") for r in results),
         "reason": f"총 {len(results)}건 공고 검토: " + ", ".join(parts),
     }
 
 
+def _rollup_metadata(items):
+    rollup = {
+        "model_id": [],
+        "duration_ms": 0,
+        "token_usage": None,
+        "run_id": [],
+        "external_trace": [],
+    }
+    for item in items:
+        if not item:
+            continue
+        rollup["duration_ms"] += item.get("duration_ms") or 0
+        if usage := item.get("token_usage"):
+            if rollup["token_usage"] is None:
+                rollup["token_usage"] = dict(input_tokens=0, output_tokens=0, total_tokens=0)
+            for key in rollup["token_usage"]:
+                rollup["token_usage"][key] += usage.get(key, 0)
+        for key in ("model_id", "run_id", "external_trace"):
+            value = item.get(key)
+            if value:
+                for entry in value if isinstance(value, list) else [value]:
+                    if entry not in rollup[key]:
+                        rollup[key].append(entry)
+    return rollup
+
+
 def _build_trace(db, row):
     report = json.loads(row["result"])
+    metadata = report.get("metadata")
     if "notice_results" not in report:
         draft_event_id = report.get("previous_event_id") or row["id"]
         target = report.get("notice_id") or (report.get("application") or {}).get(
@@ -550,6 +740,7 @@ def _build_trace(db, row):
         return {
             "input": json.loads(row["input"]),
             "result": report,
+            "metadata": metadata,
             "duplicate_count": row["duplicate_count"],
             "draft": public_draft(draft) if draft else None,
         }
@@ -568,6 +759,7 @@ def _build_trace(db, row):
     return {
         "input": json.loads(row["input"]),
         "result": report,
+        "metadata": metadata,
         "duplicate_count": row["duplicate_count"],
         "draft": drafts[0] if len(drafts) == 1 else None,
         "drafts": drafts,
@@ -591,6 +783,22 @@ def _md_cell(value) -> str:
         .replace("[", "\\[")
         .replace("]", "\\]")
     )
+
+
+def _metadata_details(metadata):
+    details = []
+    for key in ("model_id", "duration_ms", "token_usage", "run_id", "external_trace"):
+        value = metadata.get(key)
+        if value is None or value == []:
+            continue
+        values = value if isinstance(value, list) else [value]
+        cells = [
+            _md_cell(", ".join(f"{name}={field}" for name, field in entry.items()))
+            if isinstance(entry, dict) else _md_cell(entry)
+            for entry in values
+        ]
+        details.append(f"{key}: " + "; ".join(cells))
+    return details
 
 
 def format_traces_markdown(payload: dict) -> str:
@@ -619,6 +827,15 @@ def format_traces_markdown(payload: dict) -> str:
         lines.append("저장된 실행 기록이 없습니다.")
         return "\n".join(lines) + "\n"
 
+    metadata = [
+        entry.get("metadata") or entry["result"].get("metadata")
+        for entry in payload["traces"]
+    ]
+    if any(metadata):
+        lines.extend(["## 모델 실행 메타데이터", ""])
+        lines.extend(f"- {detail}" for detail in _metadata_details(_rollup_metadata(metadata)))
+        lines.append("")
+
     lines.extend(
         [
             "| # | event_id | event_time | outcome | window | agent_invoked | draft_status | evidence_pages | reason |",
@@ -626,13 +843,13 @@ def format_traces_markdown(payload: dict) -> str:
         ]
     )
     details = []
-    for idx, entry in enumerate(payload["traces"], 1):
+    for idx, (entry, event_metadata) in enumerate(zip(payload["traces"], metadata), 1):
         result = entry["result"]
         sub_results = result.get("notice_results")
         entry_drafts = (
             entry["drafts"]
             if "drafts" in entry
-            else ([entry["draft"]] if entry["draft"] is not None else [])
+            else ([entry["draft"]] if entry.get("draft") is not None else [])
         )
         if sub_results:
             pages = (
@@ -659,7 +876,7 @@ def format_traces_markdown(payload: dict) -> str:
                 or "-"
             )
         else:
-            draft = entry["draft"]
+            draft = entry.get("draft")
             pages = ",".join(str(p) for p in result.get("evidence_pages", [])) or "-"
             window_cell = result.get("application_window", "-")
             draft_cell = draft["status"] if draft else "-"
@@ -681,12 +898,13 @@ def format_traces_markdown(payload: dict) -> str:
             )
             + " |"
         )
-        notes = []
-        if entry["duplicate_count"]:
+        notes = _metadata_details(event_metadata or {})
+        if entry.get("duplicate_count"):
             notes.append(f"중복 재생 {entry['duplicate_count']}회")
         if sub_results:
             for sub in sub_results:
                 sub_parts = [f"{_md_cell(sub['notice_id'])}({_md_cell(sub.get('outcome', '-'))})"]
+                sub_parts.extend(_metadata_details(sub.get("metadata") or {}))
                 sub_calls = sub.get("trace") or []
                 if sub_calls:
                     sub_parts.append(f"도구 {len(sub_calls)}회")
@@ -709,7 +927,7 @@ def format_traces_markdown(payload: dict) -> str:
                         f"{_md_cell(d['notice_id'])} 거절 사유: {_md_cell(d['rejection'])}"
                     )
         else:
-            draft = entry["draft"]
+            draft = entry.get("draft")
             tool_calls = result.get("trace") or []
             if tool_calls:
                 notes.append(f"도구 호출 {len(tool_calls)}회")
