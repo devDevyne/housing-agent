@@ -90,6 +90,10 @@ stateDiagram-v2
 
 상태 DB의 `state`에는 최신 프로필과 시뮬레이션 시각, `notices`에는 다중 공고별 최신 본문·이벤트·검토 결과, `events`에는 입력·검토 결과·중복 횟수, `drafts`에는 `(event_id, notice_id)` 단위의 신청서와 승인·접수 상태를 저장한다(기존 단일 공고 DB는 트랜잭션 시작 시 자동 마이그레이션). 모의 서버는 별도 DB의 `receipts`에 요청별 접수번호를 저장한다. `trace <이벤트_ID>`로 단건 기록을 확인하고, `export-traces [--out <디렉터리>]`로 전체 실행 기록을 제출용 `traces.json` 및 요약 `traces.md`로 내보낼 수 있다.
 
+`status [--json]`은 희망 조건과 미확인 항목의 이름, 마지막 재생 시각 기준 공고별 접수 상태, 신청서 상태별 건수와 다음 명령을 보여 준다. `history [--limit N] [--json]`은 이벤트와 신청서를 생성 순서로 보여 주며 양수 `--limit`은 각 목록의 최근 N건에 적용된다. 두 명령 모두 기본 출력은 텍스트이며 신청자 별칭, 자격 정보 원본 및 거절 사유는 제외한다.
+
+실행 기록의 `metadata`는 `model_id`, `duration_ms`, `token_usage`, `run_id`, `external_trace`를 담는다. 오프라인 또는 사전 검토에서 판단이 끝난 경우 실행 시간만 기록하며, 기존 기록에 메타데이터가 없으면 추적 응답에 `null`을 반환한다. 다중 공고 검토는 시간과 토큰을 합산하고 모델 ID, 실행 ID 및 외부 추적 참조를 중복 없는 목록으로 집계한다. `LANGSMITH_TRACING` 또는 `LANGCHAIN_TRACING_V2`가 `1`, `true`, `yes`이면 모델 호출의 LangSmith 참조를 기록한다. 프로젝트는 `LANGSMITH_PROJECT`, `LANGCHAIN_PROJECT`, `default` 순으로 결정한다.
+
 ## 5. 재현 방법과 검증 사례
 
 저장소 루트에서 [README 실행 절차](../README.md#실행하기)를 따른다. API 키 없이 데모를 재생할 때는 `replay`에 `--offline`을 붙인다. 이 경우 로컬 예제 규칙이 후보를 선택하고 결과의 `agent_invoked`가 `false`로 표시된다. OpenRouter 실호출은 [.env.example](../.env.example)을 참고해 `.env`를 설정한 뒤 [OpenRouter 실행 절차](../README.md#openrouter-무료-모델-테스트)를 따른다. 실모델 호출에 LangSmith 추적을 함께 남기려면 `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT=housing-agent`를 추가로 설정한다. 처음부터 비교하려면 실행마다 새 상태 DB 경로를 사용한다.

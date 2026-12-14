@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 from housing_agent.mock_server import serve
 from housing_agent.notices import fetch_and_match_notices
 from housing_agent.review import DeepAgentsReviewer, ReplayReviewer
-from housing_agent.workflow import Workflow
+from housing_agent.workflow import Workflow, format_history_text, format_status_text
 
 
 def parser():
@@ -57,6 +57,11 @@ def parser():
     export_cmd = commands.add_parser(
         "export-traces", help="저장된 실행 기록을 제출용 JSON·Markdown으로 내보내기"
     )
+    status_cmd = commands.add_parser("status", help="프로필 요약, 공고 및 신청서 상태 보기")
+    history_cmd = commands.add_parser("history", help="이벤트와 신청서 기록 보기")
+    for command in (status_cmd, history_cmd):
+        command.add_argument("--json", action="store_true", help="JSON 형식으로 출력")
+    history_cmd.add_argument("--limit", type=int, help="목록별 최근 N건 표시")
     export_cmd.add_argument(
         "--out",
         type=Path,
@@ -129,6 +134,14 @@ def main():
             result = workflow.reject(args.id, args.reason)
         elif args.command == "export-traces":
             result = workflow.export_traces(args.out)
+        elif args.command in {"status", "history"}:
+            if args.command == "status":
+                result, formatter = workflow.status(), format_status_text
+            else:
+                result, formatter = workflow.history(args.limit), format_history_text
+            if not args.json:
+                print(formatter(result))
+                return 0
         elif args.command == "fetch-notices":
             as_of = date.fromisoformat(args.as_of) if args.as_of else None
             result = fetch_and_match_notices(

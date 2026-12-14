@@ -2,8 +2,10 @@ import inspect
 import os
 import re
 import unicodedata
+import uuid
 from datetime import datetime
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP
+from time import perf_counter
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -58,10 +60,13 @@ class DeepAgentsReviewer:
 
     def __init__(self, model):
         self.model = model
+        self.last_metadata = None
 
     def review(
         self, notice: Notice, profile: Profile, at: datetime, rejection_history=()
     ):
+        self.last_metadata = None
+        started = perf_counter()
         model = self.model
         response_format = AgentReview
         if (
@@ -89,6 +94,7 @@ class DeepAgentsReviewer:
 
         from deepagents import create_deep_agent
         from deepagents.backends import StateBackend
+        from langchain_core.messages import AIMessage
 
         trace = []
         read_pages = set()
@@ -134,6 +140,7 @@ class DeepAgentsReviewer:
             response_format=response_format,
         )
         available_pages = ", ".join(str(page) for page in sorted(notice.pages))
+        run_id = str(uuid.uuid4())
         result = agent.invoke(
             {
                 "messages": [
@@ -148,7 +155,7 @@ class DeepAgentsReviewer:
                     }
                 ]
             },
-            config={"recursion_limit": 35},
+            config={"recursion_limit": 35, "run_id": uuid.UUID(run_id)},
         )
         review = result.get("structured_response")
         if review is None:
@@ -157,6 +164,38 @@ class DeepAgentsReviewer:
             )
         review = AgentReview.model_validate(review)
         review.evidence_pages = sorted(set(review.evidence_pages) & read_pages)
+        model_id = None
+        usage_totals = None
+        for message in result.get("messages", ()):
+            if isinstance(message, AIMessage):
+                response = message.response_metadata
+                model_id = response.get("model_name") or response.get("model") or model_id
+                usage = message.usage_metadata or response.get("token_usage")
+                if usage:
+                    inputs = usage.get("input_tokens", usage.get("prompt_tokens", 0))
+                    outputs = usage.get("output_tokens", usage.get("completion_tokens", 0))
+                    if usage_totals is None:
+                        usage_totals = dict(input_tokens=0, output_tokens=0, total_tokens=0)
+                    usage_totals["input_tokens"] += inputs
+                    usage_totals["output_tokens"] += outputs
+                    usage_totals["total_tokens"] += usage.get("total_tokens", inputs + outputs)
+        if not model_id and isinstance(self.model, str):
+            model_id = self.model.strip().removeprefix("openai:").removeprefix("openrouter:")
+        tracing = any(
+            os.getenv(flag, "").strip().lower() in {"1", "true", "yes"}
+            for flag in ("LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2")
+        )
+        self.last_metadata = {
+            "model_id": model_id or None,
+            "duration_ms": int((perf_counter() - started) * 1000),
+            "token_usage": usage_totals,
+            "run_id": run_id,
+            "external_trace": {
+                "provider": "langsmith",
+                "project": os.getenv("LANGSMITH_PROJECT") or os.getenv("LANGCHAIN_PROJECT") or "default",
+                "run_id": run_id,
+            } if tracing else None,
+        }
         return review, trace
 
 
@@ -453,6 +492,25 @@ def sanitize_rejection_history(history, profile: Profile) -> list[dict]:
 
 
 def decide(notice, profile, at, reviewer, rejection_history=()):
+    started = perf_counter()
+    if getattr(reviewer, "last_metadata", None) is not None:
+        reviewer.last_metadata = None
+    report = _decide(notice, profile, at, reviewer, rejection_history)
+    metadata = getattr(reviewer, "last_metadata", None)
+    if metadata is not None:
+        reviewer.last_metadata = None
+    else:
+        metadata = {
+            "model_id": None,
+            "duration_ms": int((perf_counter() - started) * 1000),
+            "token_usage": None,
+            "run_id": None,
+            "external_trace": None,
+        }
+    return dict(report, metadata=metadata)
+
+
+def _decide(notice, profile, at, reviewer, rejection_history):
     facts = NoticeFacts.from_pages(notice.pages)
     window = facts.application_window(at)
     options = matching_options(facts, profile)

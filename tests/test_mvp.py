@@ -92,6 +92,9 @@ def test_approval_retry_after_receipt_response_is_lost(
     with pytest.raises(ValueError, match="lost receipt"):
         agent.approve(draft["id"])
     assert agent.trace(draft["event_id"])["draft"]["status"] == "submission_pending"
+    pending = agent.status()["drafts"][0]
+    assert pending["status"] == "submission_pending"
+    assert pending["next_command"] == f"housing-agent approve {draft['id']}"
     monkeypatch.setattr(workflow, "submit", original_submit)
     final = agent.approve(draft["id"])
     assert final["receipt"].startswith("MOCK-")
@@ -175,6 +178,7 @@ def test_unknown_savings_proof_requires_clarification(tmp_path):
     assert result["agent_invoked"] is False
     assert result["checks"]["missing"] == ["입주 전 청약저축 가입 증명 가능 여부"]
     assert result["checks"]["incompatible"] == []
+    assert agent.status()["profile"]["missing_checks"] == result["checks"]["missing"]
 
 
 @pytest.mark.parametrize("explicit_model", [None, "cli-model"])
@@ -229,10 +233,18 @@ def test_deepagents_graph_calls_real_read_tools_with_scripted_model(
     }
     model = ScriptedToolModel(
         responses=[
-            AIMessage(content="", tool_calls=tools),
+            AIMessage(
+                content="",
+                tool_calls=tools,
+                usage_metadata={"input_tokens": 7, "output_tokens": 3, "total_tokens": 10},
+            ),
             AIMessage(
                 content="",
                 tool_calls=[{"name": "AgentReview", "args": response, "id": "review"}],
+                response_metadata={
+                    "model_name": "scripted-model",
+                    "token_usage": {"prompt_tokens": 11, "completion_tokens": 5},
+                },
             ),
         ]
     )
@@ -254,6 +266,12 @@ def test_deepagents_graph_calls_real_read_tools_with_scripted_model(
     agent = workflow.Workflow(tmp_path / "state.sqlite")
     report = propose(agent, DeepAgentsReviewer(configured_model))
     assert report["agent_invoked"]
+    metadata = report["metadata"]
+    assert metadata["model_id"] == "scripted-model"
+    assert metadata["token_usage"] == {"input_tokens": 18, "output_tokens": 8, "total_tokens": 26}
+    assert metadata["duration_ms"] >= 0
+    assert uuid.UUID(metadata["run_id"]).version == 4
+    assert agent.trace(report["event_id"])["metadata"] == metadata
     assert "310만원" not in json.dumps(report, ensure_ascii=False)
     assert "43,844,000원" in report["reason"]
     assert report["agent_review"]["reason"] == "월평균소득 [비공개]을 확인했습니다."
@@ -1358,6 +1376,13 @@ def test_format_traces_markdown_escapes_cells_and_event_id():
             {
                 "event_id": "evt`1|<img src=x>\\\u202e\u2028",
                 "duplicate_count": 1,
+                "metadata": {
+                    "model_id": "model|<img>\u202e",
+                    "duration_ms": 17,
+                    "token_usage": {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7},
+                    "run_id": "run[`]",
+                    "external_trace": {"provider": "langsmith", "project": "test|<script>\n"},
+                },
                 "draft": {
                     "id": "d1",
                     "status": "rejected",
@@ -1393,6 +1418,9 @@ def test_format_traces_markdown_escapes_cells_and_event_id():
     assert "거절 사유: 사유\\`1 !\\[img\\](https://evil.example/x.png)" in md
     assert "`evt\\`1\\|&lt;img src=x>\\\\ `" in md
     assert "값\\\\  &lt;img src=x>" in md
+    assert r"model\|&lt;img>" in md and r"project=test\|&lt;script>" in md
+    assert r"run\[\`\]" in md
+    assert "duration_ms: 17" in md and "total_tokens=7" in md
 
 
 def test_comma_and_precision_man_variants_are_masked():
@@ -2510,6 +2538,10 @@ def test_multi_notice_comparison_apply_approve_and_lifecycle(
         ("notice-B", "silent"),
     ]
     d_a_old = agent.want_to_apply("upd-1")
+    status = run_cli(monkeypatch, capsys, db_path, "status", "--json")
+    assert [item["notice_id"] for item in status["notices"]] == ["notice-A", "notice-B"]
+    assert status["draft_statuses"] == {"awaiting_approval": 1}
+    assert status["notices"][0]["next_command"] == f"housing-agent approve {d_a_old['id']}"
     assert d_a_old["application"]["notice_id"] == "notice-A"
     assert d_a_old["application"]["code"] == "26A1"
     with pytest.raises(ValueError, match="이 이벤트에서 검토한 공고 ID"):
@@ -2560,6 +2592,12 @@ def test_multi_notice_comparison_apply_approve_and_lifecycle(
     assert s_a["status"] == "submitted" and s_a["receipt"].startswith("MOCK-")
     assert s_b["status"] == "submitted" and s_b["receipt"].startswith("MOCK-")
     assert s_a["receipt"] != s_b["receipt"]
+    status = run_cli(monkeypatch, capsys, db_path, "status", "--json")
+    assert status["draft_statuses"] == {"superseded": 1, "submitted": 2}
+    assert [item["receipt"] for item in status["drafts"]][-2:] == [s_a["receipt"], s_b["receipt"]]
+    history = run_cli(monkeypatch, capsys, db_path, "history", "--limit", "2", "--json")
+    assert [item["event_id"] for item in history["events"]] == ["upd-1", "upd-2"]
+    assert [item["draft_id"] for item in history["drafts"]] == [d_a["id"], d_b["id"]]
 
     with pytest.raises(ValueError, match="신청 제안이 있는 이벤트"):
         agent.want_to_apply("upd-2", notice_id="nonexistent")
@@ -2618,6 +2656,8 @@ def test_multi_notice_comparison_apply_approve_and_lifecycle(
                         "id": "r1",
                     }
                 ],
+                response_metadata={"model": "shared"},
+                usage_metadata={"input_tokens": 20, "output_tokens": 10, "total_tokens": 30},
             ),
             AIMessage(
                 content="",
@@ -2643,6 +2683,9 @@ def test_multi_notice_comparison_apply_approve_and_lifecycle(
                         "id": "r2",
                     }
                 ],
+                response_metadata={"model": "shared", "token_usage": {
+                    "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15,
+                }},
             ),
         ]
     )
@@ -2657,6 +2700,14 @@ def test_multi_notice_comparison_apply_approve_and_lifecycle(
         DeepAgentsReviewer(multi_model),
     )
     assert llm_upd["proposed_notice_ids"] == ["notice-A", "notice-B"]
+    sub_metadata = [sub["metadata"] for sub in llm_upd["notice_results"]]
+    aggregate = llm_upd["metadata"]
+    assert aggregate["model_id"] == ["shared"]
+    assert aggregate["run_id"] == [sub["run_id"] for sub in sub_metadata]
+    assert len(set(aggregate["run_id"])) == 2
+    assert aggregate["duration_ms"] == sum(sub["duration_ms"] for sub in sub_metadata)
+    assert aggregate["token_usage"] == {"input_tokens": 30, "output_tokens": 15, "total_tokens": 45}
+    assert llm_agent.trace("llm-upd")["metadata"] == aggregate
     assert llm_agent.export_traces()["summary"]["agent_invoked_count"] == 2
 
 
@@ -2831,6 +2882,9 @@ def test_legacy_single_notice_db_auto_migrates_to_multi_notice(tmp_path, submiss
 
     # Opening Workflow migrates drafts & notices seamlessly, supporting approve/export_traces & a 2nd notice
     agent = workflow.Workflow(db_path, port)
+    assert agent.status()["notices"][0]["latest_event"] == "legacy-e1"
+    assert agent.history()["events"][0]["notice_ids"] == [orig_notice.notice_id]
+    assert agent.trace("legacy-e1")["metadata"] is None
     (tmp_path / "n2.json").write_text(
         json.dumps(
             {
@@ -2898,3 +2952,124 @@ def test_legacy_single_notice_db_auto_migrates_to_multi_notice(tmp_path, submiss
     pub_on_null = null_agent.replay(ev2, prof_path, ReplayReviewer())
     assert pub_on_null["notice_id"] == "lh-siheung-2" and pub_on_null["outcome"] == "silent"
     assert null_agent.replay(ev3, prof_path, ReplayReviewer())["outcome"] == "propose"
+
+
+def test_operations_cli_empty_db(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    db = tmp_path / "empty.sqlite"
+    assert run_cli(monkeypatch, capsys, db, "status", "--json") == {
+        "profile": None, "notices": [], "drafts": [], "draft_statuses": {},
+        "seen_notices_count": 0,
+    }
+    assert run_cli(monkeypatch, capsys, db, "history", "--json") == {
+        "events": [], "drafts": [],
+    }
+    for command, heading in (("status", "프로필"), ("history", "이벤트")):
+        monkeypatch.setattr(sys, "argv", ["housing-agent", "--db", str(db), command])
+        assert cli.main() == 0
+        output = capsys.readouterr().out
+        assert output.startswith(heading) and "없음" in output
+    for limit in ("0", "-1"):
+        monkeypatch.setattr(
+            sys, "argv", ["housing-agent", "--db", str(db), "history", "--limit", limit]
+        )
+        assert cli.main() == 1
+        captured = capsys.readouterr()
+        assert captured.out == "" and "--limit" in captured.err
+
+
+def test_operations_cli_keeps_private_data_out(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    db_path = tmp_path / "status.sqlite"
+    agent = workflow.Workflow(db_path)
+    result = propose(agent)
+    draft = agent.want_to_apply(result["event_id"])
+    agent.reject(draft["id"], "가상 신청자 김하나\n\x1b[31m\u202e")
+    with workflow.transaction(db_path) as db:
+        db.execute("CREATE TABLE seen_notices (notice_key TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO seen_notices VALUES (?)", ("alert-1",))
+        row = db.execute("SELECT notice FROM notices").fetchone()
+        notice = json.loads(row["notice"])
+        notice["pages"] = {
+            key: val.replace("부천상동 행복주택", "부천상동\u202e 행복주택")
+            for key, val in notice["pages"].items()
+        }
+        db.execute("UPDATE notices SET notice = ?", (json.dumps(notice),))
+    status = run_cli(monkeypatch, capsys, db_path, "status", "--json")
+    assert status["seen_notices_count"] == 1
+    assert status["draft_statuses"] == {"rejected": 1}
+    assert status["drafts"][0]["next_command"] == f"housing-agent trace {result['event_id']}"
+    assert status["profile"]["missing_checks"] == []
+    history = run_cli(monkeypatch, capsys, db_path, "history", "--limit", "1", "--json")
+    assert len(history["events"]) == 1 and len(history["drafts"]) == 1
+    assert history["events"][0]["event_id"] == result["event_id"]
+    private = (*PII, "effective_profile", "owns_home", "married", "has_children",
+               "household_size", "savings_proof_available", "rejection")
+    for payload in (status, history):
+        encoded = json.dumps(payload, ensure_ascii=False)
+        assert all(item not in encoded for item in private)
+    for command, expected in (("status", "조회한 공고 수 1건"), ("history", result["event_id"])):
+        monkeypatch.setattr(sys, "argv", ["housing-agent", "--db", str(db_path), command])
+        assert cli.main() == 0
+        output = capsys.readouterr().out
+        assert expected in output and "rejected" in output
+        assert all(item not in output for item in (*private, "\x1b", "\u202e"))
+
+
+@pytest.mark.parametrize("flag", [None, "LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2"])
+def test_reviewer_run_config_and_external_trace_ref(tmp_path, monkeypatch, flag):
+    import deepagents
+
+    for name in ("LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2", "LANGSMITH_PROJECT", "LANGCHAIN_PROJECT"):
+        monkeypatch.delenv(name, raising=False)
+    fake_secret = "test-langsmith-secret-never-exported"
+    monkeypatch.setenv("LANGSMITH_API_KEY", fake_secret)
+    project = "test-project" if flag == "LANGSMITH_TRACING" else "default"
+    if flag:
+        monkeypatch.setenv(flag, "true")
+    if flag == "LANGSMITH_TRACING":
+        monkeypatch.setenv("LANGSMITH_PROJECT", project)
+
+    class ScriptedGraph:
+        def invoke(self, payload, config):
+            assert config["recursion_limit"] == 35
+            assert isinstance(config["run_id"], uuid.UUID)
+            self.run_id = str(config["run_id"])
+            return {
+                "messages": [AIMessage(content="")],
+                "structured_response": AgentReview(
+                    outcome="clarify", reason="추가 확인이 필요합니다.", evidence_pages=[]
+                ),
+            }
+
+    graph = ScriptedGraph()
+    monkeypatch.setattr(deepagents, "create_deep_agent", lambda **kwargs: graph)
+    reviewer = DeepAgentsReviewer("custom-test-model")
+    agent = workflow.Workflow(tmp_path / "run.sqlite")
+    first = replay(agent, "01-published.json", reviewer)
+    assert first["agent_invoked"] is False
+    assert first["metadata"] == {
+        "model_id": None, "duration_ms": first["metadata"]["duration_ms"],
+        "token_usage": None, "run_id": None, "external_trace": None,
+    }
+    assert first["metadata"]["duration_ms"] >= 0
+    metadata = replay(agent, "02-budget.json", reviewer)["metadata"]
+    assert metadata["model_id"] == "custom-test-model"
+    assert metadata["run_id"] == graph.run_id
+    assert metadata["token_usage"] is None
+    assert metadata["duration_ms"] >= 0
+    assert metadata["external_trace"] == (
+        {"provider": "langsmith", "project": project, "run_id": graph.run_id}
+        if flag else None
+    )
+    assert reviewer.last_metadata is None
+    offline = propose(workflow.Workflow(tmp_path / "offline.sqlite"))["metadata"]
+    assert offline["run_id"] is offline["model_id"] is offline["token_usage"] is offline["external_trace"] is None
+    assert offline["duration_ms"] >= 0
+    exported = agent.export_traces(tmp_path / "export")
+    json_text = Path(exported["json_path"]).read_text()
+    markdown = Path(exported["markdown_path"]).read_text()
+    traces = json.loads(json_text)["traces"]
+    assert traces[-1]["metadata"] == metadata
+    assert graph.run_id in markdown
+    assert fake_secret not in json_text and fake_secret not in markdown
