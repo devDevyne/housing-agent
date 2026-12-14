@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import unicodedata
 import urllib.request
+import uuid
 from contextlib import closing
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -2115,3 +2116,785 @@ def test_extended_blocks_region_empty_list_guard_and_zero_income_evidence(tmp_pa
     area_payload = json.loads(area_model.profile_payload())
     assert area_payload["target_regions"] == ["서울시", "부천시"]
     assert area_payload["preference_priority"] == "max_area"
+
+
+# --- Issue #7: housing type code / page-role generalization & multi-notice ---
+
+
+def shifted_pages(
+    *,
+    complex_line="시흥장현 행복주택 | 경기도 시흥시 장현능곡로 10",
+    rows=(
+        "26A1 | 보증금 45,000,000원 | 월세 180,000원",
+        "36B | 보증금 62,000,000원 | 월세 250,000원",
+        "44C-2 | 보증금 78,000,000원 | 월세 310,000원",
+    ),
+    student_page_body=None,
+    conversion_page=6,
+):
+    pages = {
+        1: f"{complex_line}\n시흥장현 단지 개요",
+        2: "청년 계층 기본 임대조건.\n" + "\n".join(rows),
+        7: (
+            "청년 계층 일반공급 자격 기준\n"
+            "청년 출생일 1986-12-08 ~ 2007-12-07\n"
+            "1인 가구 월평균소득 4,576,036원 이하\n"
+            "기본 총자산 251,000,000원 이하, 자동차가액 45,420,000원 이하"
+        ),
+        11: (
+            "인터넷 접수기간: 2026-12-21 10:00 ~ 2026-12-23 16:00 (KST)\n"
+            "서류제출대상자 발표: 2027-01-07 14:00 (KST)\n"
+            "당첨자 발표: 2027-05-14 14:00 (KST)"
+        ),
+        13: (
+            "발급·제출 조건: 공고일 이후 발급분\n"
+            "- 주민등록표등본\n"
+            "- 소득·재직 증빙서류(소득 있는 청년)"
+        ),
+    }
+    if conversion_page is not None:
+        pages[conversion_page] = notice_pages()[5]
+    if student_page_body is not None:
+        pages[5] = student_page_body
+    return pages
+
+
+def test_housing_type_codes_generalized(tmp_path):
+    pages = shifted_pages(
+        rows=(
+            "26A1 | 보증금 45,000,000원 | 월세 180,000원",
+            "26A-1 | 보증금 44,000,000원 | 월세 190,000원",
+            "36B | 보증금 62,000,000원 | 월세 250,000원",
+            "36B2 | 보증금 62,000,000원 | 월세 240,000원",
+            "44C-2 | 보증금 78,000,000원 | 월세 310,000원",
+        ),
+        student_page_body=(
+            "대학생 계층 임대조건\n"
+            "26A1 | 보증금 22,000,000원 | 월세 90,000원\n"
+            "36B2 | 보증금 31,000,000원 | 월세 125,000원"
+        ),
+    )
+    facts = NoticeFacts.from_pages(pages)
+    assert [(o.code, o.area) for o in facts.options] == [
+        ("26A1", 26),
+        ("26A-1", 26),
+        ("36B", 36),
+        ("36B2", 36),
+        ("44C-2", 44),
+    ]
+    assert [(o.code, o.area) for o in facts.student_options] == [("26A1", 26), ("36B2", 36)]
+
+    prof = artifact_profile(
+        preferred_region="시흥시",
+        max_deposit_won=80_000_000,
+        max_rent_won=350_000,
+        minimum_area_type=36,
+    )
+    opts = matching_options(facts, prof)
+    assert [o.code for o in sort_options(opts, "max_area")] == ["44C-2", "36B2", "36B"]
+
+    notice = Notice(
+        notice_id="n-codes",
+        version=1,
+        source_url="https://apply.lh.or.kr/lhapply/lhFile.do?fileid=1",
+        simulated_revision=False,
+        pages=pages,
+    )
+    class PagedReviewer:
+        name = "stub"
+
+        def __init__(self, housing_type):
+            self.r = AgentReview(
+                outcome="propose",
+                housing_type=housing_type,
+                reason="추천",
+                evidence_pages=[1, 2, 5, 7, 11],
+            )
+
+        def review(self, notice, profile, at):
+            return self.r, []
+
+    for code in ("26A1", "26A1형", "26A-1", "36B2"):
+        rep = workflow.decide(
+            notice,
+            prof.model_copy(update={"minimum_area_type": 26}),
+            datetime(2026, 12, 21, 12, tzinfo=KST),
+            PagedReviewer(code),
+        )
+        assert rep["outcome"] == "propose"
+        assert rep["application"]["code"] == code.removesuffix("형")
+
+    for bad_code in ("٢٦A1", "١٦A", "16", "A16", "16AA"):
+        rep = workflow.decide(
+            notice,
+            prof.model_copy(update={"minimum_area_type": 26}),
+            datetime(2026, 12, 21, 12, tzinfo=KST),
+            PagedReviewer(bad_code),
+        )
+        assert rep["outcome"] == "clarify"
+        assert "invalid_housing_type" in rep["agent_review"]["filter_reasons"]
+
+
+def test_role_based_arbitrary_page_layout_and_dynamic_evidence(tmp_path):
+    pages = shifted_pages()
+    facts = NoticeFacts.from_pages(pages)
+    assert facts.page_roles == {
+        "base_rent": 2,
+        "complex": 1,
+        "birth": 7,
+        "income": 7,
+        "assets": 7,
+        "schedule": 11,
+        "conversion": 6,
+        "documents": 13,
+    }
+    assert facts.required_evidence_pages() == {1, 2, 7, 11}
+
+    notice_file = tmp_path / "shifted.json"
+    notice_file.write_text(
+        json.dumps(
+            {
+                "notice_id": "lh-siheung-shifted",
+                "version": 1,
+                "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=7001",
+                "simulated_revision": False,
+                "pages": {str(k): v for k, v in pages.items()},
+            },
+            ensure_ascii=False,
+        )
+    )
+    prof_path = scenario_profile(
+        tmp_path,
+        preferred_region="시흥시",
+        max_deposit_won=50_000_000,
+        max_rent_won=230_000,
+    )
+    ev = tmp_path / "e1.json"
+    ev.write_text(
+        json.dumps(
+            {
+                "id": "shifted-1",
+                "type": "notice.published",
+                "at": "2026-12-21T11:00:00+09:00",
+                "notice": "shifted.json",
+            }
+        )
+    )
+
+    agent = workflow.Workflow(tmp_path / "state.sqlite")
+    rep = agent.replay(ev, prof_path, ReplayReviewer())
+    assert rep["outcome"] == "propose"
+    assert rep["application"]["code"] == "26A1"
+    assert rep["evidence_pages"] == [1, 2, 7, 11]
+    assert rep["artifacts"]["conversion"]["evidence_pages"] == [2, 6]
+    assert rep["artifacts"]["evidence_pages"] == [2, 6, 11, 13]
+
+    out = tmp_path / "briefing-out"
+    draft = agent.want_to_apply("shifted-1", output_dir=out)
+    briefing = Path(draft["briefing_path"]).read_text(encoding="utf-8")
+    assert "(2쪽)" in briefing and "(6쪽)" in briefing and "(11쪽)" in briefing and "(13쪽)" in briefing
+    ics_text = "\n".join(unfolded_ics(Path(draft["ics_path"])))
+    assert "근거 11쪽" in ics_text
+
+    # Zero-income without student page clarifies without hardcoded "4쪽"
+    zero_notice = Notice(
+        notice_id="lh-siheung-shifted",
+        version=1,
+        source_url="https://apply.lh.or.kr/lhapply/lhFile.do?fileid=7001",
+        simulated_revision=False,
+        pages=pages,
+    )
+    zero_clarify = workflow.decide(
+        zero_notice,
+        artifact_profile(preferred_region="시흥시", monthly_income_won=0),
+        datetime(2026, 12, 21, 12, tzinfo=KST),
+        ReplayReviewer(),
+    )
+    assert zero_clarify["outcome"] == "clarify"
+    assert zero_clarify["evidence_pages"] == [7]
+    assert "공고의 대학생 계층 임대조건 확인 필요" in zero_clarify["reason"]
+
+    # Zero-income with shifted student page (page 5) proposes dynamically
+    student_pages = shifted_pages(
+        student_page_body="대학생 계층 임대조건\n26A1 | 보증금 22,000,000원 | 월세 90,000원"
+    )
+    student_notice = Notice(
+        notice_id="lh-siheung-student",
+        version=1,
+        source_url="https://apply.lh.or.kr/lhapply/lhFile.do?fileid=7002",
+        simulated_revision=False,
+        pages=student_pages,
+    )
+    zero_prop = workflow.decide(
+        student_notice,
+        artifact_profile(preferred_region="시흥시", monthly_income_won=0),
+        datetime(2026, 12, 21, 12, tzinfo=KST),
+        ReplayReviewer(),
+    )
+    assert zero_prop["outcome"] == "propose"
+    assert zero_prop["evidence_pages"] == [1, 2, 5, 7, 11]
+    assert zero_prop["artifacts"]["conversion"]["evidence_pages"] == [5, 6]
+
+    # Minimal shifted notice without optional student/conversion/documents pages also builds artifacts cleanly
+    minimal_shifted = {k: v for k, v in shifted_pages(conversion_page=None).items() if k != 13}
+    minimal_facts = NoticeFacts.from_pages(minimal_shifted)
+    assert minimal_facts.page_roles == {"base_rent": 2, "complex": 1, "birth": 7, "income": 7, "assets": 7, "schedule": 11}
+    minimal_art = build_artifacts(
+        minimal_facts,
+        minimal_facts.options[0],
+        artifact_profile(preferred_region="시흥시", max_deposit_won=50_000_000),
+    )
+    assert minimal_art["evidence_pages"] == [2, 11]
+    assert minimal_art["conversion"]["available"] is False
+
+    # Scripted DeepAgentsReviewer enforces dynamic required_evidence_pages()
+    incomplete = scripted_model("26A1", pages=(1, 2, 7))
+    res_incomplete = workflow.decide(
+        zero_notice,
+        artifact_profile(preferred_region="시흥시", max_deposit_won=50_000_000),
+        datetime(2026, 12, 21, 12, tzinfo=KST),
+        DeepAgentsReviewer(incomplete),
+    )
+    assert res_incomplete["outcome"] == "clarify"
+
+    complete = scripted_model("26A1", pages=(1, 2, 7, 11))
+    res_complete = workflow.decide(
+        zero_notice,
+        artifact_profile(preferred_region="시흥시", max_deposit_won=50_000_000),
+        datetime(2026, 12, 21, 12, tzinfo=KST),
+        DeepAgentsReviewer(complete),
+    )
+    assert res_complete["outcome"] == "propose"
+    assert res_complete["application"]["code"] == "26A1"
+    assert res_complete["evidence_pages"] == [1, 2, 7, 11]
+
+    # Base-rent page titled "청년 기본 임대조건" mentioning "대학생 계층" + pipe table header + CRLF
+    crlf_pages = {
+        1: "시흥장현 행복주택 | 경기도 시흥시 장현능곡로 10 \r\n",
+        2: (
+            "청년 기본 임대조건(대학생 계층 별도 공고 참조)\r\n"
+            "주택형 | 임대보증금 | 월임대료\r\n"
+            "구분 | 상세\r\n"
+            "26A1 | 보증금 45,000,000원 | 월세 180,000원\r\n"
+        ),
+        7: shifted_pages()[7].replace("\n", "\r\n"),
+        11: shifted_pages()[11].replace("\n", "\r\n"),
+    }
+    crlf_facts = NoticeFacts.from_pages(crlf_pages)
+    assert crlf_facts.complex_name == "시흥장현 행복주택"
+    assert crlf_facts.address == "경기도 시흥시 장현능곡로 10"
+    assert crlf_facts.page_roles["base_rent"] == 2
+    assert "student_rent" not in crlf_facts.page_roles
+
+    # Notice rejects empty or newline-containing notice_id; student briefing omits ambiguous rent page
+    for bad_nid in ("", "   ", "n1\nUID:evil", "n1\r"):
+        with pytest.raises(ValidationError):
+            Notice(
+                notice_id=bad_nid,
+                version=1,
+                source_url="https://apply.lh.or.kr/lhapply/lhFile.do?fileid=1",
+                simulated_revision=False,
+                pages=crlf_pages,
+            )
+
+    shared_student_pages = shifted_pages(conversion_page=None)
+    shared_student_pages[11] = (
+        shared_student_pages[11]
+        + "\n대학생 계층 임대조건\n26A1 | 보증금 22,000,000원 | 월세 90,000원"
+    )
+    shared_facts = NoticeFacts.from_pages(shared_student_pages)
+    shared_prof = artifact_profile(preferred_region="시흥시", monthly_income_won=0)
+    shared_art = build_artifacts(shared_facts, shared_facts.student_options[0], shared_prof)
+    from housing_agent.artifacts import render_briefing
+
+    shared_app = {
+        "notice_id": "n-shared",
+        "notice_version": 1,
+        "applicant_alias": shared_prof.applicant_alias,
+        "complex_name": shared_facts.complex_name,
+        "category": "청년 일반공급(소득 없는 청년 · 대학생 계층 임대조건)",
+        **shared_facts.student_options[0].model_dump(),
+        "opens_at": shared_facts.opens_at.isoformat(),
+        "closes_at": shared_facts.closes_at.isoformat(),
+        "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=7003",
+        "simulated_revision": False,
+    }
+    shared_md = render_briefing(shared_app, shared_art)
+    assert "- 대학생 계층 임대조건: 보증금 22,000,000원 / 월세 90,000원\n" in shared_md
+
+
+def test_multi_notice_comparison_apply_approve_and_lifecycle(
+    tmp_path, submission_server, monkeypatch, capsys
+):
+    port, _ = submission_server
+    db_path = tmp_path / "multi.sqlite"
+    agent = workflow.Workflow(db_path, port)
+    prof_path = scenario_profile(
+        tmp_path,
+        preferred_region="부천시",
+        max_deposit_won=40_000_000,
+        max_rent_won=200_000,
+    )
+
+    pages_a = shifted_pages(
+        complex_line="부천중동 행복주택 | 경기도 부천시 중동로 1",
+        rows=(
+            "26A1 | 보증금 45,000,000원 | 월세 180,000원",
+            "36A1 | 보증금 65,000,000원 | 월세 260,000원",
+        ),
+    )
+    pages_b = shifted_pages(
+        complex_line="성남판교 행복주택 | 경기도 성남시 분당구 판교역로 10",
+        rows=("36B | 보증금 60,000,000원 | 월세 250,000원",),
+    )
+
+    def write_ev(eid, etype, at, **extra):
+        p = tmp_path / f"{eid}.json"
+        p.write_text(json.dumps({"id": eid, "type": etype, "at": at, **extra}, ensure_ascii=False))
+        return p
+
+    (tmp_path / "notice_a.json").write_text(
+        json.dumps(
+            {
+                "notice_id": "notice-A",
+                "version": 1,
+                "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=101",
+                "simulated_revision": False,
+                "pages": {str(k): v for k, v in pages_a.items()},
+            },
+            ensure_ascii=False,
+        )
+    )
+    (tmp_path / "notice_b.json").write_text(
+        json.dumps(
+            {
+                "notice_id": "notice-B",
+                "version": 1,
+                "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=102",
+                "simulated_revision": False,
+                "pages": {str(k): v for k, v in pages_b.items()},
+            },
+            ensure_ascii=False,
+        )
+    )
+
+    r1 = agent.replay(
+        write_ev("pub-a", "notice.published", "2026-12-21T10:10:00+09:00", notice="notice_a.json"),
+        prof_path,
+        ReplayReviewer(),
+    )
+    r2 = agent.replay(
+        write_ev("pub-b", "notice.published", "2026-12-21T10:20:00+09:00", notice="notice_b.json"),
+        prof_path,
+        ReplayReviewer(),
+    )
+    assert r1["outcome"] == "silent" and r1["notice_id"] == "notice-A"
+    assert r2["outcome"] == "silent" and r2["notice_id"] == "notice-B"
+
+    # Profile update #1: only notice-A matches (single proposed notice -> apply without --notice)
+    u1 = agent.replay(
+        write_ev(
+            "upd-1",
+            "profile.updated",
+            "2026-12-21T10:30:00+09:00",
+            changes={"max_deposit_won": 50_000_000},
+        ),
+        prof_path,
+        ReplayReviewer(),
+    )
+    assert u1["outcome"] == "propose"
+    assert u1["notice_count"] == 2
+    assert u1["proposed_notice_ids"] == ["notice-A"]
+    assert [(r["notice_id"], r["outcome"]) for r in u1["notice_results"]] == [
+        ("notice-A", "propose"),
+        ("notice-B", "silent"),
+    ]
+    d_a_old = agent.want_to_apply("upd-1")
+    assert d_a_old["application"]["notice_id"] == "notice-A"
+    assert d_a_old["application"]["code"] == "26A1"
+    with pytest.raises(ValueError, match="이 이벤트에서 검토한 공고 ID"):
+        agent.want_to_apply("pub-a", notice_id="")
+    with pytest.raises(ValueError, match="신청 제안이 있는 이벤트"):
+        agent.want_to_apply("upd-1", notice_id="notice-B")
+    with pytest.raises(ValueError, match="신청 제안이 있는 이벤트"):
+        agent.want_to_apply("upd-1", notice_id="")
+
+    # Profile update #2: both notice-A (36A1) and notice-B (36B) match; old draft_a superseded
+    u2 = agent.replay(
+        write_ev(
+            "upd-2",
+            "profile.updated",
+            "2026-12-21T10:40:00+09:00",
+            changes={
+                "preferred_regions": ["부천시", "성남시"],
+                "max_deposit_won": 70_000_000,
+                "max_rent_won": 300_000,
+                "preference_priority": "max_area",
+            },
+        ),
+        prof_path,
+        ReplayReviewer(),
+    )
+    assert u2["outcome"] == "propose"
+    assert u2["proposed_notice_ids"] == ["notice-A", "notice-B"]
+    with pytest.raises(ValueError, match="--notice"):
+        agent.want_to_apply("upd-2")
+    with pytest.raises(ValueError, match="이전 버전"):
+        agent.approve(d_a_old["id"])
+
+    # CLI apply --notice --out creates independent drafts & briefings, and independent approvals succeed
+    out_a, out_b = tmp_path / "out-a", tmp_path / "out-b"
+    d_a = run_cli(
+        monkeypatch, capsys, db_path, "apply", "upd-2", "--notice", "notice-A", "--out", str(out_a)
+    )
+    d_b = run_cli(
+        monkeypatch, capsys, db_path, "apply", "upd-2", "--notice", "notice-B", "--out", str(out_b)
+    )
+    assert d_a["id"] != d_b["id"]
+    assert d_a["application"]["code"] == "36A1" and d_b["application"]["code"] == "36B"
+    assert "부천중동 행복주택 36A1형" in (out_a / "briefing.md").read_text(encoding="utf-8")
+    assert "성남판교 행복주택 36B형" in (out_b / "briefing.md").read_text(encoding="utf-8")
+
+    s_a = agent.approve(d_a["id"])
+    s_b = agent.approve(d_b["id"])
+    assert s_a["status"] == "submitted" and s_a["receipt"].startswith("MOCK-")
+    assert s_b["status"] == "submitted" and s_b["receipt"].startswith("MOCK-")
+    assert s_a["receipt"] != s_b["receipt"]
+
+    with pytest.raises(ValueError, match="신청 제안이 있는 이벤트"):
+        agent.want_to_apply("upd-2", notice_id="nonexistent")
+    with pytest.raises(ValueError, match="현재 유효한 신청 제안 ID"):
+        agent.want_to_apply("upd-1", notice_id="notice-B")
+    assert (
+        agent.replay(tmp_path / "upd-2.json", prof_path, ReplayReviewer())["outcome"]
+        == "duplicate"
+    )
+
+    # Trace & export_traces across multi-notice event with 2 drafts
+    t_u2 = agent.trace("upd-2")
+    assert t_u2["draft"] is None
+    assert [d["notice_id"] for d in t_u2["drafts"]] == ["notice-A", "notice-B"]
+    exp = agent.export_traces(tmp_path / "traces")
+    assert exp["summary"]["draft_statuses"] == {"submitted": 2, "superseded": 1}
+    md = Path(exp["markdown_path"]).read_text(encoding="utf-8")
+    assert "notice-A" in md and "notice-B" in md
+    assert s_a["receipt"] in md and s_b["receipt"] in md
+
+    # Multi-notice agent_invoked_count sums per-notice DeepAgents invocations in export_traces
+    llm_db = tmp_path / "llm_multi.sqlite"
+    llm_agent = workflow.Workflow(llm_db, port)
+    llm_prof = scenario_profile(
+        tmp_path,
+        preferred_region=None,
+        preferred_regions=["부천시", "성남시"],
+        max_deposit_won=40_000_000,
+        max_rent_won=200_000,
+    )
+    llm_agent.replay(tmp_path / "pub-a.json", llm_prof, ReplayReviewer())
+    llm_agent.replay(tmp_path / "pub-b.json", llm_prof, ReplayReviewer())
+    multi_model = RecordingModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"name": "read_profile", "args": {}, "id": "p1"},
+                    *[
+                        {"name": "read_notice_page", "args": {"page": p}, "id": f"a-{p}"}
+                        for p in (1, 2, 7, 11)
+                    ],
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "AgentReview",
+                        "args": {
+                            "outcome": "propose",
+                            "housing_type": "26A1",
+                            "reason": "26A1 추천",
+                            "evidence_pages": [1, 2, 7, 11],
+                        },
+                        "id": "r1",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"name": "read_profile", "args": {}, "id": "p2"},
+                    *[
+                        {"name": "read_notice_page", "args": {"page": p}, "id": f"b-{p}"}
+                        for p in (1, 2, 7, 11)
+                    ],
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "AgentReview",
+                        "args": {
+                            "outcome": "propose",
+                            "housing_type": "36B",
+                            "reason": "36B 추천",
+                            "evidence_pages": [1, 2, 7, 11],
+                        },
+                        "id": "r2",
+                    }
+                ],
+            ),
+        ]
+    )
+    llm_upd = llm_agent.replay(
+        write_ev(
+            "llm-upd",
+            "profile.updated",
+            "2026-12-21T10:50:00+09:00",
+            changes={"max_deposit_won": 70_000_000, "max_rent_won": 300_000},
+        ),
+        llm_prof,
+        DeepAgentsReviewer(multi_model),
+    )
+    assert llm_upd["proposed_notice_ids"] == ["notice-A", "notice-B"]
+    assert llm_agent.export_traces()["summary"]["agent_invoked_count"] == 2
+
+
+def test_multi_notice_independent_correction_same_proposal_and_rejection(
+    tmp_path, submission_server
+):
+    port, _ = submission_server
+    agent = workflow.Workflow(tmp_path / "indep.sqlite", port)
+    prof_path = scenario_profile(
+        tmp_path,
+        preferred_region=None,
+        preferred_regions=["부천시", "성남시"],
+        max_deposit_won=70_000_000,
+        max_rent_won=300_000,
+    )
+    pages_1 = shifted_pages(
+        complex_line="부천원미 행복주택 | 경기도 부천시 원미로 5",
+        rows=(
+            "26A1 | 보증금 45,000,000원 | 월세 180,000원",
+            "36A1 | 보증금 65,000,000원 | 월세 260,000원",
+        ),
+    )
+    pages_2 = shifted_pages(
+        complex_line="성남분당 행복주택 | 경기도 성남시 분당구 정자로 5",
+        rows=(
+            "36B | 보증금 60,000,000원 | 월세 250,000원",
+            "44B | 보증금 72,000,000원 | 월세 280,000원",
+        ),
+    )
+    pages_1[11] = (
+        "인터넷 접수기간: 2026-12-21 10:00 ~ 2026-12-24 16:00 (KST)\n"
+        "서류제출대상자 발표: 2027-01-07 14:00 (KST)\n"
+        "당첨자 발표: 2027-05-14 14:00 (KST)"
+    )
+
+    def write_notice_file(fname, nid, ver, pages):
+        (tmp_path / fname).write_text(
+            json.dumps(
+                {
+                    "notice_id": nid,
+                    "version": ver,
+                    "source_url": f"https://apply.lh.or.kr/lhapply/lhFile.do?fileid={nid}-{ver}",
+                    "simulated_revision": ver > 1,
+                    "pages": {str(k): v for k, v in pages.items()},
+                },
+                ensure_ascii=False,
+            )
+        )
+
+    def ev(eid, etype, at, **extra):
+        p = tmp_path / f"{eid}.json"
+        p.write_text(json.dumps({"id": eid, "type": etype, "at": at, **extra}, ensure_ascii=False))
+        return p
+
+    write_notice_file("n1.json", "n1", 1, pages_1)
+    write_notice_file("n2.json", "n2", 1, pages_2)
+    agent.replay(ev("e1", "notice.published", "2026-12-21T10:00:00+09:00", notice="n1.json"), prof_path, ReplayReviewer())
+    agent.replay(ev("e2", "notice.published", "2026-12-21T10:10:00+09:00", notice="n2.json"), prof_path, ReplayReviewer())
+    d1 = agent.want_to_apply("e1")
+    d2 = agent.want_to_apply("e2")
+
+    # Correcting n1 supersedes only d1; d2 remains awaiting_approval
+    pages_1_v2 = dict(pages_1)
+    pages_1_v2[2] = "청년 계층 기본 임대조건.\n26A1 | 보증금 44,000,000원 | 월세 175,000원\n36A1 | 보증금 65,000,000원 | 월세 260,000원"
+    write_notice_file("n1_v2.json", "n1", 2, pages_1_v2)
+    corr = agent.replay(ev("e3", "notice.corrected", "2026-12-21T10:20:00+09:00", notice="n1_v2.json"), prof_path, ReplayReviewer())
+    assert corr["outcome"] == "propose"
+    with pytest.raises(ValueError, match="이전 버전"):
+        agent.approve(d1["id"])
+    d1_v2 = agent.want_to_apply("e3")
+
+    # Rejecting d1_v2 affects only n1; d2 can still be approved cleanly
+    agent.reject(d1_v2["id"], "n1만 재검토")
+    # profile.updated changes preference_priority -> n1 picks 36A1 (26A1 rejected, 36A1 fresh), while n2 keeps exact same 36B -> unchanged!
+    u = agent.replay(
+        ev("e4", "profile.updated", "2026-12-21T10:30:00+09:00", changes={"preference_priority": "max_area"}),
+        prof_path,
+        ReplayReviewer(),
+    )
+    by_nid = {r["notice_id"]: r for r in u["notice_results"]}
+    assert by_nid["n1"]["outcome"] == "propose" and by_nid["n1"]["application"]["code"] == "36A1"
+    assert by_nid["n2"]["outcome"] == "unchanged" and by_nid["n2"]["previous_event_id"] == "e2"
+    sub2 = agent.approve(d2["id"])
+    assert sub2["status"] == "submitted" and sub2["application"]["notice_id"] == "n2"
+
+    # FINALIZED isolation: subsequent profile.updated allows applying n1, still blocks n2
+    u_after_sub = agent.replay(
+        ev(
+            "e5",
+            "profile.updated",
+            "2026-12-21T10:40:00+09:00",
+            changes={"max_deposit_won": 75_000_000, "preference_priority": "max_area"},
+        ),
+        prof_path,
+        ReplayReviewer(),
+    )
+    assert "n2" in u_after_sub["proposed_notice_ids"]
+    with pytest.raises(ValueError, match="이미 접수 중이거나 접수된"):
+        agent.want_to_apply("e5", notice_id="n2")
+    assert agent.want_to_apply("e4")["application"]["notice_id"] == "n1"
+
+    # Divergent per-notice window_changed: n2 closes while n1 remains open (unchanged)
+    u_div = agent.replay(
+        ev("e6", "profile.updated", "2026-12-23T17:00:00+09:00", changes={"max_deposit_won": 75_000_000}),
+        prof_path,
+        ReplayReviewer(),
+    )
+    div_by_nid = {r["notice_id"]: r for r in u_div["notice_results"]}
+    assert div_by_nid["n1"]["outcome"] == "unchanged" and div_by_nid["n1"]["application_window"] == "open"
+    assert div_by_nid["n2"]["outcome"] == "silent" and div_by_nid["n2"]["application_window"] == "closed"
+
+
+def test_legacy_single_notice_db_auto_migrates_to_multi_notice(tmp_path, submission_server):
+    port, _ = submission_server
+    db_path = tmp_path / "legacy.sqlite"
+    orig_notice = Notice.model_validate_json((EXAMPLES / "notice" / "original.json").read_text(encoding="utf-8"))
+    prof_path = EXAMPLES / "profile.json"
+    prof = Profile.model_validate_json(prof_path.read_text(encoding="utf-8")).model_copy(
+        update={"max_deposit_won": 50_000_000}
+    )
+    app = {
+        "notice_id": orig_notice.notice_id,
+        "notice_version": orig_notice.version,
+        "applicant_alias": prof.applicant_alias,
+        "complex_name": "부천상동 행복주택",
+        "category": "청년 일반공급",
+        "code": "16A",
+        "deposit_won": 43_844_000,
+        "rent_won": 182_680,
+        "opens_at": "2026-12-21T10:00:00+09:00",
+        "closes_at": "2026-12-23T16:00:00+09:00",
+        "source_url": orig_notice.source_url,
+        "simulated_revision": False,
+    }
+    legacy_result = {
+        "outcome": "propose",
+        "notice_version": 1,
+        "application": app,
+        "event_id": "legacy-e1",
+        "event_time": "2026-12-21T11:00:00+09:00",
+    }
+    legacy_draft_id = str(uuid.uuid4())
+    with closing(sqlite3.connect(db_path)) as db, db:
+        db.executescript(
+            """
+            CREATE TABLE state (
+                singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+                profile TEXT NOT NULL, notice TEXT, latest_event TEXT, event_time TEXT
+            );
+            CREATE TABLE events (
+                id TEXT PRIMARY KEY, input TEXT NOT NULL, result TEXT NOT NULL,
+                duplicate_count INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE drafts (
+                id TEXT PRIMARY KEY, event_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL,
+                application TEXT NOT NULL, approved_at TEXT, receipt TEXT, rejection TEXT
+            );
+            """
+        )
+        db.execute(
+            "INSERT INTO state VALUES (1, ?, ?, ?, ?)",
+            (prof.model_dump_json(), orig_notice.model_dump_json(), "legacy-e1", "2026-12-21T11:00:00+09:00"),
+        )
+        db.execute(
+            "INSERT INTO events VALUES (?, ?, ?, 0)",
+            ("legacy-e1", json.dumps({"id": "legacy-e1"}), json.dumps(legacy_result, ensure_ascii=False)),
+        )
+        db.execute(
+            "INSERT INTO drafts VALUES (?, ?, 'awaiting_approval', ?, NULL, NULL, NULL)",
+            (legacy_draft_id, "legacy-e1", json.dumps(app, ensure_ascii=False)),
+        )
+
+    # Opening Workflow migrates drafts & notices seamlessly, supporting approve/export_traces & a 2nd notice
+    agent = workflow.Workflow(db_path, port)
+    (tmp_path / "n2.json").write_text(
+        json.dumps(
+            {
+                "notice_id": "lh-siheung-2",
+                "version": 1,
+                "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=900",
+                "simulated_revision": False,
+                "pages": {str(k): v for k, v in shifted_pages().items()},
+            },
+            ensure_ascii=False,
+        )
+    )
+    ev2 = tmp_path / "pub2.json"
+    ev2.write_text(json.dumps({"id": "pub-2", "type": "notice.published", "at": "2026-12-21T11:10:00+09:00", "notice": "n2.json"}))
+    r2 = agent.replay(ev2, prof_path, ReplayReviewer())
+    assert r2["notice_id"] == "lh-siheung-2" and r2["outcome"] == "silent"
+
+    ev3 = tmp_path / "upd.json"
+    ev3.write_text(
+        json.dumps(
+            {
+                "id": "upd-after-mig",
+                "type": "profile.updated",
+                "at": "2026-12-21T11:20:00+09:00",
+                "changes": {"preferred_regions": ["부천시", "시흥시"], "max_deposit_won": 70_000_000},
+            }
+        )
+    )
+    r3 = agent.replay(ev3, prof_path, ReplayReviewer())
+    assert r3["notice_count"] == 2
+    by_nid = {r["notice_id"]: r for r in r3["notice_results"]}
+    assert by_nid[orig_notice.notice_id]["outcome"] == "unchanged"
+    assert by_nid["lh-siheung-2"]["outcome"] == "propose"
+    assert agent.want_to_apply("legacy-e1")["id"] == legacy_draft_id
+    migrated_sub = agent.approve(legacy_draft_id)
+    assert migrated_sub["status"] == "submitted" and migrated_sub["receipt"].startswith("MOCK-")
+    assert agent.want_to_apply("upd-after-mig")["application"]["notice_id"] == "lh-siheung-2"
+    exp = agent.export_traces()
+    assert exp["summary"]["draft_statuses"] == {"awaiting_approval": 1, "submitted": 1}
+
+    # Legacy DB with state.notice IS NULL (waiting_for_notice) also upgrades cleanly
+    null_db = tmp_path / "legacy_null.sqlite"
+    with closing(sqlite3.connect(null_db)) as db, db:
+        db.executescript(
+            """
+            CREATE TABLE state (
+                singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+                profile TEXT NOT NULL, notice TEXT, latest_event TEXT, event_time TEXT
+            );
+            CREATE TABLE events (
+                id TEXT PRIMARY KEY, input TEXT NOT NULL, result TEXT NOT NULL,
+                duplicate_count INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE drafts (
+                id TEXT PRIMARY KEY, event_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL,
+                application TEXT NOT NULL, approved_at TEXT, receipt TEXT, rejection TEXT
+            );
+            """
+        )
+        db.execute(
+            "INSERT INTO state VALUES (1, ?, NULL, NULL, ?)",
+            (prof.model_dump_json(), "2026-12-21T10:00:00+09:00"),
+        )
+    null_agent = workflow.Workflow(null_db)
+    pub_on_null = null_agent.replay(ev2, prof_path, ReplayReviewer())
+    assert pub_on_null["notice_id"] == "lh-siheung-2" and pub_on_null["outcome"] == "silent"
+    assert null_agent.replay(ev3, prof_path, ReplayReviewer())["outcome"] == "propose"

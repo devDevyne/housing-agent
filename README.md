@@ -126,8 +126,9 @@ uv run housing-agent --db .demo.sqlite export-traces --out tmp/traces
 | 자격 미달 (`06`) | `06-savings-unavailable.json`에서 청약저축 증명 불가(`silent`)를 확인합니다. |
 | 마감 경과 (`07`) | `07-after-close.json`에서 내용 변경 없이 마감 시각 통과 시 `window_changed`로 `silent` 전환을 확인합니다. |
 | 실행 기록 내보내기 | `export-traces --out tmp/traces`로 `traces.json`과 요약 `traces.md`(판단 근거·거절 사유 포함)를 한 번에 생성합니다. |
-| 실전 청약 산출물 내보내기 | `apply <이벤트_ID> --out tmp/briefing`으로 근거 페이지가 연결된 `briefing.md`(체크리스트·전환보증금 비교·일정)와 `schedule.ics`를 생성합니다. |
-| 개인화 · 거절 피드백 | `preferred_regions` 복수 지역·`preference_priority`(`min_deposit`/`min_rent`/`max_area`), 거절 주택형 건너뛰기, 월평균소득 `0원` 대학생 계층(4쪽) 처리 및 전 경로 PII/인젝션 출력 필터링을 적용합니다. |
+| 실전 청약 산출물 내보내기 | `apply <이벤트_ID> [--notice <공고_ID>] --out tmp/briefing`으로 근거 페이지가 연결된 `briefing.md`(체크리스트·전환보증금 비교·일정)와 `schedule.ics`를 생성합니다(복수 공고가 제안된 다중 공고 이벤트는 `--notice`로 선택). |
+| 다중 공고·일반화 파싱 | 여러 공고를 저장해 `profile.updated` 시 조건에 맞는 공고만 `propose`하고 공고별로 독립 `apply`/`approve`를 처리하며, `26A1`·`36B` 등 주택형 코드와 페이지 내용 기반 역할 탐지를 지원합니다. |
+| 개인화 · 거절 피드백 | `preferred_regions` 복수 지역·`preference_priority`(`min_deposit`/`min_rent`/`max_area`), 거절 주택형 건너뛰기, 월평균소득 `0원` 대학생 계층 처리 및 전 경로 PII/인젝션 출력 필터링을 적용합니다. |
 
 ```sh
 uv run pytest -q
@@ -138,6 +139,6 @@ uv run pytest -q
 ## 데이터와 구현 범위
 
 - **공고 자료**는 2026년 12월 7일 부천시 행복주택 예비입주자 모집공고의 부천상동 단지 부분입니다. 숫자와 표를 읽기 쉽게 정리한 자료에 PDF 페이지 번호를 붙였습니다. PDF 원문은 [LH 공개 PDF](https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421)에서 볼 수 있습니다.
-- **신청 범위**는 미혼·무자녀 1인 청년이며, 소득이 있으면 3쪽 기본 임대조건, 월평균소득 0원이면 4쪽 대학생 계층 임대조건 표가 있을 때만 제안(없으면 `clarify`)합니다. 입력한 값을 공고의 해당 항목과 확인하는 사전 검토이며, 실제 LH의 자격 확정과 접수는 공식 절차를 따릅니다.
+- **신청 범위**는 미혼·무자녀 1인 청년이며, 소득이 있으면 기본 임대조건 표, 월평균소득 0원이면 대학생 계층 임대조건 표가 있을 때만 제안(없으면 `clarify`)합니다. 페이지 번호가 달라도 본문 역할(임대조건·자격·일정·전환·서류)을 자동 탐지하며, 입력한 값을 공고의 해당 항목과 확인하는 사전 검토로 실제 LH의 자격 확정과 접수는 공식 절차를 따릅니다.
 - **이벤트와 접수는 데모용**입니다. 로컬 이벤트의 KST 시각으로 접수기간을 비교합니다. 일정 정정과 신청자 프로필은 가상 데이터이고, 접수번호는 로컬 서버에서 `MOCK-` 접두어로 발급됩니다.
 - **Deep Agents**는 공고 정리본과 저장된 프로필을 읽어 후보와 근거를 반환합니다. **Python과 SQLite**는 예산·일정 비교, 중복 이벤트, 신청 의사, 초안 버전과 승인 상태를 관리합니다. 실제 접수 연동에는 [LH가 허용하는 제출 및 본인 전자서명 절차](https://apply.lh.or.kr/lhapply/apply/lohScamDmg/vicPy01.do) 확인이 필요합니다.

@@ -15,7 +15,10 @@ from pydantic import (
 )
 
 KST = ZoneInfo("Asia/Seoul")
-CURRENCY = r"([\d,]+)원"
+CURRENCY = r"([0-9,]+)원"
+# ASCII digits only ([0-9], never \d) so non-ASCII digits such as ١٦A stay rejected.
+HOUSING_TYPE_CODE_PATTERN = r"[0-9]{1,3}[A-Z](?:[0-9]{1,2}|-[0-9]{1,2})?"
+RENT_ROW = rf"(?m)^({HOUSING_TYPE_CODE_PATTERN}) \| 보증금 {CURRENCY} \| 월세 {CURRENCY}$"
 
 CHECK_LABELS = {
     "birth_date": "청년 출생일",
@@ -86,6 +89,13 @@ class Notice(BaseModel):
     simulated_revision: bool
     pages: dict[int, str]
 
+    @field_validator("notice_id")
+    @classmethod
+    def _valid_notice_id(cls, value: str) -> str:
+        if "\r" in value or "\n" in value or not (cleaned := value.strip()):
+            raise ValueError("공고 ID는 줄바꿈 없는 비어 있지 않은 문자열이어야 합니다.")
+        return cleaned
+
 
 class Event(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -102,9 +112,17 @@ class HousingType(BaseModel):
     deposit_won: int
     rent_won: int
 
+    @field_validator("code")
+    @classmethod
+    def _normalize_code(cls, value):
+        value = value.strip().upper()
+        if not re.fullmatch(HOUSING_TYPE_CODE_PATTERN, value):
+            raise ValueError(f"지원하지 않는 주택형 코드입니다: {value}")
+        return value
+
     @property
     def area(self) -> int:
-        return int(self.code[:-1])
+        return int(re.match(r"^([0-9]{1,3})[A-Z]", self.code)[1])
 
 
 # Deterministic option ranking shared by reviewers; ties fall through to the next key.
@@ -120,7 +138,7 @@ def sort_options(options: list[HousingType], priority: str) -> list[HousingType]
 
 
 class ConversionTerms(BaseModel):
-    """Deposit<->rent conversion terms from notice page 5; rates in per-mille (6.0% = 60)."""
+    """Deposit<->rent conversion terms from the notice; rates in per-mille (6.0% = 60)."""
 
     unit_won: PositiveInt
     increase_permille: PositiveInt
@@ -134,6 +152,7 @@ class Milestone(BaseModel):
     start: AwareDatetime
     end: AwareDatetime | None = None
     all_day: bool = False
+    evidence_page: int | None = None
 
 
 TIMESTAMP = r"\d{4}-\d\d-\d\d(?: \d\d:\d\d)?"
@@ -164,70 +183,145 @@ def parse_conversion(text: str) -> ConversionTerms | None:
         return None
 
 
+# Roles whose pages ground every proposal; optional roles are skipped when absent.
+REQUIRED_EVIDENCE_ROLES = (
+    "complex", "base_rent", "student_rent", "birth", "income", "assets", "schedule",
+)  # fmt: skip
+
+
+def _header(text: str) -> tuple[str, str] | None:
+    """First non-rent `name | address` line."""
+    for match in re.finditer(r"(?m)^(.+?) \| (.+)$", text):
+        left, right = match[1].strip(), match[2].strip()
+        if left in {"주택형", "구분"} or ("보증금" in match[0] and "월세" in match[0]):
+            continue
+        if left and right:
+            return left, right
+    return None
+
+
 class NoticeFacts(BaseModel):
     complex_name: str
     address: str
     options: list[HousingType]
-    student_options: list[HousingType] = []  # page 4 대학생 계층 rows; empty when absent
+    student_options: list[HousingType] = []  # 대학생 계층 rows; empty when absent
     birth_dates: tuple[date, date]
     income_ceiling_won: int
     assets_ceiling_won: int
     vehicle_ceiling_won: int
     opens_at: AwareDatetime
     closes_at: AwareDatetime
-    # Optional, notice-grounded extras (pages 5, 15, 16); absent pages stay empty.
+    # Optional, notice-grounded extras (conversion/schedule/documents); absent pages stay empty.
     conversion: ConversionTerms | None = None
     document_note: str | None = None
     documents: list[str] = []
     milestones: list[Milestone] = []
+    # role -> page number, detected from page content (no fixed page layout).
+    page_roles: dict[str, int] = Field(default_factory=dict)
+
+    def evidence_pages_for(self, *roles: str) -> list[int]:
+        return sorted({self.page_roles[role] for role in roles if role in self.page_roles})
+
+    def required_evidence_pages(self) -> set[int]:
+        return set(self.evidence_pages_for(*REQUIRED_EVIDENCE_ROLES))
 
     @classmethod
     def from_pages(cls, pages: dict[int, str]):
-        def extract(page, pattern):
-            match = re.search(pattern, pages.get(page, ""))
-            if match is None:
-                raise ValueError(
-                    f"지원하는 공고 형식의 {page}쪽 항목을 찾을 수 없습니다."
-                )
-            return match.groups()
+        pages = {p: text.replace("\r\n", "\n").replace("\r", "\n") for p, text in pages.items()}
+        ordered = sorted(pages.items())
+        roles: dict[str, int] = {}
 
-        name, address = extract(3, r"^(.+) \| (.+)")
-        rows = re.findall(
-            rf"(?m)^(\d+A) \| 보증금 {CURRENCY} \| 월세 {CURRENCY}$", pages[3]
+        def extract(role, label, pattern):
+            for page, text in ordered:
+                if match := re.search(pattern, text):
+                    roles[role] = page
+                    return match.groups()
+            raise ValueError(f"지원하는 공고 형식의 {label} 항목을 찾을 수 없습니다.")
+
+        def first(candidates):
+            return candidates[0] if candidates else None
+
+        student = [
+            page
+            for page, text in ordered
+            if "대학생 계층" in text
+            and "기본 임대조건" not in text
+            and ("임대조건" in text or re.search(RENT_ROW, text))
+        ]
+        student_page = first([p for p in student if re.search(RENT_ROW, pages[p])] or student)
+        rented = [p for p, text in ordered if p != student_page and re.search(RENT_ROW, text)]
+        base_page = first(
+            [p for p in rented if "기본 임대조건" in pages[p] or _header(pages[p])] or rented
         )
-        if not rows:
-            raise ValueError("3쪽에서 청년 기본 임대조건을 찾을 수 없습니다.")
-        student_rows = re.findall(
-            rf"(?m)^(\d+A) \| 보증금 {CURRENCY} \| 월세 {CURRENCY}$", pages.get(4, "")
+        if base_page is None:
+            raise ValueError("공고에서 청년 기본 임대조건을 찾을 수 없습니다.")
+        roles["base_rent"] = base_page
+        if student_page is not None:
+            roles["student_rent"] = student_page
+        complex_page = first(
+            [p for p, text in [(base_page, pages[base_page]), *ordered] if _header(text)]
         )
+        if complex_page is None:
+            raise ValueError("지원하는 공고 형식의 단지명·주소 항목을 찾을 수 없습니다.")
+        roles["complex"] = complex_page
+        name, address = _header(pages[complex_page])
+        rows = re.findall(RENT_ROW, pages[base_page])
+        student_rows = (
+            re.findall(RENT_ROW, pages[student_page]) if student_page is not None else []
+        )
+
         first_birth, last_birth = extract(
-            8, r"청년 출생일 (\d{4}-\d\d-\d\d) ~ (\d{4}-\d\d-\d\d)"
+            "birth", "청년 출생일", r"청년 출생일 (\d{4}-\d\d-\d\d) ~ (\d{4}-\d\d-\d\d)"
         )
-        (income,) = extract(8, rf"1인 가구 월평균소득 {CURRENCY} 이하")
+        (income,) = extract("income", "월평균소득", rf"1인 가구 월평균소득 {CURRENCY} 이하")
         assets, vehicle = extract(
-            9, rf"기본 총자산 {CURRENCY} 이하, 자동차가액 {CURRENCY} 이하"
+            "assets", "총자산", rf"기본 총자산 {CURRENCY} 이하, 자동차가액 {CURRENCY} 이하"
         )
         opens, closes = extract(
-            15, r"접수기간: ([\d-]+ \d\d:\d\d) ~ ([\d-]+ \d\d:\d\d)"
+            "schedule", "접수기간", r"접수기간: ([\d-]+ \d\d:\d\d) ~ ([\d-]+ \d\d:\d\d)"
         )
 
         milestones = []
+        # schedule page first; other pages only when the schedule is split.
+        schedule_first = sorted(ordered, key=lambda item: item[0] != roles["schedule"])
         for label in MILESTONE_NAMES:
-            match = re.search(rf"{label}: ({TIMESTAMP})(?: ~ ({TIMESTAMP}))?", pages.get(15, ""))
-            if match:
-                start, end = match.groups()
-                milestones.append(
-                    Milestone(
-                        name=label,
-                        start=datetime.fromisoformat(start).replace(tzinfo=KST),
-                        end=end and datetime.fromisoformat(end).replace(tzinfo=KST),
-                        all_day=" " not in start,
+            for page, text in schedule_first:
+                match = re.search(rf"{label}: ({TIMESTAMP})(?: ~ ({TIMESTAMP}))?", text)
+                if match:
+                    start, end = match.groups()
+                    milestones.append(
+                        Milestone(
+                            name=label,
+                            start=datetime.fromisoformat(start).replace(tzinfo=KST),
+                            end=end and datetime.fromisoformat(end).replace(tzinfo=KST),
+                            all_day=" " not in start,
+                            evidence_page=page,
+                        )
                     )
-                )
-        lines = [line.strip() for line in pages.get(16, "").splitlines() if line.strip()]
+                    break
+
+        conversion = None
+        for page, text in ordered:
+            if conversion := parse_conversion(text):
+                roles["conversion"] = page
+                break
+        bulleted = [p for p, text in ordered if re.search(r"(?m)^- ", text)]
+        taken = set(roles.values())
+        documents_page = first(
+            [p for p in bulleted if "발급·제출" in pages[p] or "제출서류" in pages[p]]
+            or [p for p in bulleted if p not in taken]
+        )
+        if documents_page is not None:
+            roles["documents"] = documents_page
+        lines = [
+            line.strip()
+            for line in pages.get(documents_page, "").splitlines()
+            if line.strip()
+        ]
 
         return cls(
-            conversion=parse_conversion(pages.get(5, "")),
+            page_roles=roles,
+            conversion=conversion,
             document_note=" / ".join(x for x in lines if not x.startswith("- ")) or None,
             documents=[x.removeprefix("- ") for x in lines if x.startswith("- ")],
             milestones=milestones,
@@ -269,7 +363,7 @@ def won(value: str) -> int:
 def matching_options(facts: NoticeFacts, profile: Profile) -> list[HousingType]:
     if not any(region in facts.address for region in profile.target_regions):
         return []
-    # zero-income youth rent comes from the page-4 대학생 계층 table, never page 3.
+    # zero-income youth rent comes from the 대학생 계층 table, never the base table.
     candidates = facts.student_options if profile.monthly_income_won == 0 else facts.options
     return [
         option

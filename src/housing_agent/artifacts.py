@@ -64,6 +64,11 @@ def build_conversion(facts: NoticeFacts, option: HousingType, profile: Profile):
         scenario("max_deposit_decrease", -down),
         *([dict(best, name="budget_recommended")] if best else []),
     ]
+    rent_role = (
+        "student_rent"
+        if profile.monthly_income_won == 0 and "student_rent" in facts.page_roles
+        else "base_rent"
+    )
     return {
         "available": True,
         "housing_type": option.code,
@@ -75,7 +80,10 @@ def build_conversion(facts: NoticeFacts, option: HousingType, profile: Profile):
         "rounding": ROUNDING,
         "note": CONVERSION_NOTE,
         "scenarios": scenarios,
-        "evidence_pages": [4 if profile.monthly_income_won == 0 else 3, 5],
+        # [rent page, conversion page] order is relied on by render_briefing.
+        "evidence_pages": list(
+            dict.fromkeys([facts.page_roles[rent_role], facts.page_roles["conversion"]])
+        ),
     }
 
 
@@ -86,7 +94,7 @@ def build_schedule(facts: NoticeFacts):
             "start": facts.opens_at.isoformat(),
             "end": facts.closes_at.isoformat(),
             "all_day": False,
-            "evidence_page": 15,
+            "evidence_page": facts.page_roles["schedule"],
         }
     ]
     for item in facts.milestones:
@@ -100,7 +108,7 @@ def build_schedule(facts: NoticeFacts):
                 "start": start.isoformat(),
                 "end": end.isoformat() if end else None,
                 "all_day": item.all_day,
-                "evidence_page": 15,
+                "evidence_page": item.evidence_page or facts.page_roles["schedule"],
             }
         )
     return schedule
@@ -110,18 +118,23 @@ def build_artifacts(facts: NoticeFacts, option: HousingType, profile: Profile):
     zero_income = profile.monthly_income_won == 0
     notes = [facts.document_note] if facts.document_note else []
     checklist = [
-        {"item": item, "evidence_page": 16}
+        {"item": item, "evidence_page": facts.page_roles["documents"]}
         for item in [*notes, *facts.documents]
         if not (zero_income and "소득 있는 청년" in item)
     ]
     conversion = build_conversion(facts, option, profile)
-    pages = {3, 15} | set(conversion["evidence_pages"]) | ({16} if checklist else set())
-    if zero_income:
-        pages.add(4)
+    schedule = build_schedule(facts)
+    pages = {
+        facts.page_roles["base_rent"],
+        *conversion["evidence_pages"],
+        *(entry["evidence_page"] for entry in [*schedule, *checklist]),
+    }
+    if zero_income and "student_rent" in facts.page_roles:
+        pages.add(facts.page_roles["student_rent"])
     return {
         "checklist": checklist,
         "conversion": conversion,
-        "schedule": build_schedule(facts),
+        "schedule": schedule,
         "evidence_pages": sorted(pages),
     }
 
@@ -139,14 +152,28 @@ def _span(entry) -> str:
     return text
 
 
+def _rent_page(artifacts: dict, student: bool) -> int | None:
+    conversion = artifacts["conversion"]
+    if conversion["available"]:
+        return conversion["evidence_pages"][0]
+    if student:
+        return None
+    # shortcut: unavailable conversion stores no rent page; infer by elimination, omit when ambiguous.
+    others = {e["evidence_page"] for e in [*artifacts["schedule"], *artifacts["checklist"]]}
+    left = set(artifacts["evidence_pages"]) - others
+    return left.pop() if len(left) == 1 else None
+
+
 def render_briefing(application: dict, artifacts: dict) -> str:
     base = f"보증금 {application['deposit_won']:,}원 / 월세 {application['rent_won']:,}원"
     student = "대학생 계층" in application["category"]
+    rent_page = _rent_page(artifacts, student)
     lines = [
         f"# {application['complex_name']} {application['code']}형 신청 브리핑",
         "",
         f"- 공고: {application['notice_id']} v{application['notice_version']}",
-        f"- {'대학생 계층 임대조건' if student else '기본 임대조건'}: {base} ({4 if student else 3}쪽)",
+        f"- {'대학생 계층 임대조건' if student else '기본 임대조건'}: {base}"
+        + (f" ({rent_page}쪽)" if rent_page is not None else ""),
         f"- 출처: {application['source_url']}",
         "- 모의 접수 도우미의 참고 자료이며 공식 자격 심사 결과가 아닙니다.",
         "",
@@ -173,12 +200,12 @@ def render_briefing(application: dict, artifacts: dict) -> str:
             "",
             f"- 전환 단위 {conversion['unit_won']:,}원, 증액 연 "
             f"{conversion['deposit_increase_rate_pct']}% / 감액 연 "
-            f"{conversion['deposit_decrease_rate_pct']}% (5쪽)",
+            f"{conversion['deposit_decrease_rate_pct']}% ({conversion['evidence_pages'][-1]}쪽)",
             f"- {conversion['rounding']}",
             f"- {conversion['note']}",
         ]
     else:
-        lines.append("공고 5쪽에서 전환 조건을 찾지 못해 계산하지 않았습니다.")
+        lines.append("공고에서 전환 조건을 찾지 못해 계산하지 않았습니다.")
     lines += ["", "## 일정", ""]
     lines += [
         f"- {entry['title']}: {_span(entry)} ({entry['evidence_page']}쪽)"
@@ -245,9 +272,10 @@ def render_ics(application: dict, artifacts: dict, stamp: datetime) -> bytes:
         )
         if application["simulated_revision"]:
             description += " · 데모용 정정 공고(실제 LH 일정 아님)"
+        safe_notice_id = str(application["notice_id"]).replace("\r", "").replace("\n", "")
         lines += [
             "BEGIN:VEVENT",
-            f"UID:{application['notice_id']}-v{application['notice_version']}-{index}@housing-agent",
+            f"UID:{safe_notice_id}-v{application['notice_version']}-{index}@housing-agent",
             f"DTSTAMP:{_utc(stamp)}",
             *times,
             f"SUMMARY:{_escape(application['complex_name'] + ' ' + entry['title'])}",
