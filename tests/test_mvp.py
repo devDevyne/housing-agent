@@ -1809,10 +1809,61 @@ def test_multi_region_matching_and_profile_update_replaces_regions(tmp_path):
     assert stored["preferred_region"] is None and stored["preferred_regions"] == ["하남시", "부천시"]
 
 
-def test_fetch_notices_stays_single_region_and_guards_missing_preferred_region(tmp_path):
-    profile_path = scenario_profile(tmp_path, preferred_region=None, preferred_regions=["부천시", "하남시"])
-    result = fetch_and_match_notices(tmp_path / "n.sqlite", profile_path, offline=True, as_of=date(2026, 12, 12))
-    assert [n["complex_name"] for n in result["matched_notices"]] == ["부천옥길"]  # 하남시 not expanded
+def test_fetch_notices_supports_multi_region_and_region_override(tmp_path):
+    profile_path = scenario_profile(
+        tmp_path, preferred_region=None, preferred_regions=["광명시", "부천시"]
+    )
+    bucheon = fetch_and_match_notices(
+        tmp_path / "n1.sqlite",
+        profile_path,
+        offline=True,
+        as_of=date(2026, 12, 12),
+    )
+    assert [n["complex_name"] for n in bucheon["matched_notices"]] == ["부천옥길"]
+    assert bucheon["filters"]["regions"] == ["광명시", "부천시"]
+    assert bucheon["filters"]["region"] == "광명시, 부천시"
+
+    multi_path = scenario_profile(
+        tmp_path, preferred_region=None, preferred_regions=["부천시", "하남시"]
+    )
+    multi = fetch_and_match_notices(
+        tmp_path / "n2.sqlite",
+        multi_path,
+        supply_type="all",
+        offline=True,
+        as_of=date(2026, 12, 12),
+    )
+    assert {n["complex_name"] for n in multi["matched_notices"]} == {
+        "부천옥길",
+        "하남풍산3",
+    }
+
+    override = fetch_and_match_notices(
+        tmp_path / "n3.sqlite",
+        multi_path,
+        region="하남시",
+        supply_type="all",
+        offline=True,
+        as_of=date(2026, 12, 12),
+    )
+    assert [n["complex_name"] for n in override["matched_notices"]] == ["하남풍산3"]
+    assert override["filters"]["region"] == "하남시"
+    assert override["filters"]["regions"] == ["하남시"]
+
+    unfiltered = fetch_and_match_notices(
+        tmp_path / "n4.sqlite",
+        profile_path,
+        region="",
+        supply_type="all",
+        offline=True,
+        as_of=date(2026, 12, 12),
+    )
+    assert {n["complex_name"] for n in unfiltered["matched_notices"]} == {
+        "부천옥길",
+        "하남풍산3",
+    }
+    assert unfiltered["filters"]["region"] is None
+    assert unfiltered["filters"]["regions"] == []
 
 
 TRADEOFF_ROWS = [
@@ -1890,6 +1941,7 @@ def test_zero_income_with_student_table_proposes_student_terms(tmp_path):
     assert len(app) == 12 and 4 in report["evidence_pages"]
     art = report["artifacts"]
     assert art["evidence_pages"] == [3, 4, 5, 15, 16]
+    assert art["conversion"]["evidence_pages"] == [4, 5]
     assert art["checklist"] and not any("소득 있는 청년" in c["item"] for c in art["checklist"])
     assert "budget_recommended" in scenarios(art)
     briefing = agent.want_to_apply(report["event_id"], output_dir=tmp_path / "out")["briefing_path"]
@@ -1901,6 +1953,7 @@ def test_zero_income_with_student_table_proposes_student_terms(tmp_path):
     write_notice(earning, tradeoff_pages(page4=STUDENT_PAGE4))
     paid = publish_step(workflow.Workflow(earning / "s.sqlite"), earning, scenario_profile(earning, **WIDE_BUDGET))
     assert paid["application"]["category"] == "청년 일반공급" and paid["application"]["deposit_won"] == 40_000_000
+    assert paid["artifacts"]["conversion"]["evidence_pages"] == [3, 5]
     assert 4 not in paid["artifacts"]["evidence_pages"]
 
 
