@@ -38,7 +38,7 @@ uv run housing-agent trace budget-increased
 
 ### Deep Agents 모델 실행
 
-OpenAI로 실행하려면 프로젝트 루트의 `.env`에 `HOUSING_AGENT_MODEL=openai:gpt-4.1-mini`와 `OPENAI_API_KEY`를 설정하고, **새 상태 DB**에서 같은 두 이벤트를 `--offline` 옵션 없이 재생합니다. 예산이 범위 밖인 공고는 모델을 호출하기 전에 종료합니다. 두 번째 이벤트는 Deep Agents가 프로필과 공고를 읽고 주택형과 근거 페이지를 반환합니다. `trace`에서 실제로 읽은 쪽과 도구 호출을 볼 수 있습니다.
+OpenAI로 실행하려면 프로젝트 루트의 `.env`에 `HOUSING_AGENT_MODEL=openai:gpt-4.1-mini`와 `OPENAI_API_KEY`를 설정하고, **새 상태 DB**에서 같은 두 이벤트를 `--offline` 옵션 없이 재생합니다. 예산이 범위 밖인 공고는 모델을 호출하기 전에 종료합니다. 두 번째 이벤트는 Deep Agents가 프로필과 공고를 읽고 주택형과 근거 페이지를 반환하며, PII 마스킹 및 인젝션·URL·공식 심사 사칭 차단 필터링을 거친 근거가 `agent_review.reason`과 `traces.md`에 보존됩니다. `trace`에서 실제로 읽은 쪽과 도구 호출을 볼 수 있습니다.
 
 ```sh
 uv run housing-agent --db .live.sqlite replay examples/events/01-published.json
@@ -93,7 +93,7 @@ LANGSMITH_PROJECT=housing-agent
   uv run housing-agent --db tmp/live.sqlite fetch-notices --max-pages 3
   uv run housing-agent --db tmp/live.sqlite fetch-notices --region 하남시 --supply-type all
   ```
-- **중복 알림 억제 및 범위**: 상태 DB(`--db`)에 저장된 최신 프로필을 우선 사용하며, 이미 확인한 공고는 `seen_notices` 테이블에 기록해 동일 공고 재알림을 막습니다(`정정공고`/`일정 변경` 시 다시 알림). API 목록은 단지별 최소 보증금·월세 기준 1차 탐색 결과이며, 세부 주택형·자격 검토는 공식 공고 URL 확인 후 `replay` 워크플로로 진행합니다.
+- **중복 알림 억제 및 범위**: 상태 DB(`--db`)에 저장된 최신 프로필(`preferred_region`·`preferred_regions` 복수 지역 포함)을 우선 사용하며, 이미 확인한 공고는 `seen_notices` 테이블에 기록해 동일 공고 재알림을 막습니다(`정정공고`/`일정 변경`/`접수 개시(opened)` 시 다시 알림). API 목록은 단지별 최소 보증금·월세 기준 1차 탐색 결과이며, 세부 주택형·자격 검토는 공식 공고 URL 확인 후 `replay` 워크플로로 진행합니다.
 
 ## 실행 사례
 
@@ -125,8 +125,9 @@ uv run housing-agent --db .demo.sqlite export-traces --out tmp/traces
 | 복구 후 모의 접수 (`05`) | `05-income-restored.json`으로 소득 복구 시 재제안 후 `apply`/`approve`로 `MOCK-` 접수번호를 확인합니다. |
 | 자격 미달 (`06`) | `06-savings-unavailable.json`에서 청약저축 증명 불가(`silent`)를 확인합니다. |
 | 마감 경과 (`07`) | `07-after-close.json`에서 내용 변경 없이 마감 시각 통과 시 `window_changed`로 `silent` 전환을 확인합니다. |
-| 실행 기록 내보내기 | `export-traces --out tmp/traces`로 `traces.json`과 요약 `traces.md`를 한 번에 생성합니다. |
+| 실행 기록 내보내기 | `export-traces --out tmp/traces`로 `traces.json`과 요약 `traces.md`(판단 근거·거절 사유 포함)를 한 번에 생성합니다. |
 | 실전 청약 산출물 내보내기 | `apply <이벤트_ID> --out tmp/briefing`으로 근거 페이지가 연결된 `briefing.md`(체크리스트·전환보증금 비교·일정)와 `schedule.ics`를 생성합니다. |
+| 개인화 · 거절 피드백 | `preferred_regions` 복수 지역·`preference_priority`(`min_deposit`/`min_rent`/`max_area`), 거절 주택형 건너뛰기, 월평균소득 `0원` 대학생 계층(4쪽) 처리 및 전 경로 PII/인젝션 출력 필터링을 적용합니다. |
 
 ```sh
 uv run pytest -q
@@ -137,6 +138,6 @@ uv run pytest -q
 ## 데이터와 구현 범위
 
 - **공고 자료**는 2026년 12월 7일 부천시 행복주택 예비입주자 모집공고의 부천상동 단지 부분입니다. 숫자와 표를 읽기 쉽게 정리한 자료에 PDF 페이지 번호를 붙였습니다. PDF 원문은 [LH 공개 PDF](https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421)에서 볼 수 있습니다.
-- **신청 범위**는 소득이 있는 미혼·무자녀 1인 청년의 기본 임대조건입니다. 입력한 값을 공고의 해당 항목과 확인하는 사전 검토이며, 실제 LH의 자격 확정과 접수는 공식 절차를 따릅니다.
+- **신청 범위**는 미혼·무자녀 1인 청년이며, 소득이 있으면 3쪽 기본 임대조건, 월평균소득 0원이면 4쪽 대학생 계층 임대조건 표가 있을 때만 제안(없으면 `clarify`)합니다. 입력한 값을 공고의 해당 항목과 확인하는 사전 검토이며, 실제 LH의 자격 확정과 접수는 공식 절차를 따릅니다.
 - **이벤트와 접수는 데모용**입니다. 로컬 이벤트의 KST 시각으로 접수기간을 비교합니다. 일정 정정과 신청자 프로필은 가상 데이터이고, 접수번호는 로컬 서버에서 `MOCK-` 접두어로 발급됩니다.
 - **Deep Agents**는 공고 정리본과 저장된 프로필을 읽어 후보와 근거를 반환합니다. **Python과 SQLite**는 예산·일정 비교, 중복 이벤트, 신청 의사, 초안 버전과 승인 상태를 관리합니다. 실제 접수 연동에는 [LH가 허용하는 제출 및 본인 전자서명 절차](https://apply.lh.or.kr/lhapply/apply/lohScamDmg/vicPy01.do) 확인이 필요합니다.

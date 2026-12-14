@@ -297,12 +297,13 @@ def load_effective_profile(db_path: Path, fallback_profile: Path) -> Profile:
 def _matches_filters(
     notice: PublicNoticeSummary,
     profile: Profile,
-    target_region: str,
+    target_regions: list[str],
     target_supply: str,
     as_of: date,
 ) -> bool:
-    if target_region and not any(
-        target_region in field
+    if target_regions and not any(
+        region in field
+        for region in target_regions
         for field in (notice.address, notice.district, notice.region, notice.title)
     ):
         return False
@@ -338,9 +339,11 @@ def fetch_and_match_notices(
     """Fetch public notices (live or offline fixture), match user filters, and track alerts."""
     effective_as_of = as_of or datetime.now(KST).date()
     profile = load_effective_profile(db_path, profile_path)
-    target_region = (
-        region if region is not None else (profile.preferred_region or profile.target_regions[0])
-    ).strip()
+    if region is not None:
+        cleaned = region.strip()
+        target_regions = [cleaned] if cleaned else []
+    else:
+        target_regions = list(profile.target_regions)
     target_supply = (supply_type or "").strip()
     use_offline = offline or fixture_path is not None
 
@@ -365,7 +368,7 @@ def fetch_and_match_notices(
         for notice in all_notices
         if notice.pblanc_id not in superseded_ids
         and _matches_filters(
-            notice, profile, target_region, target_supply, effective_as_of
+            notice, profile, target_regions, target_supply, effective_as_of
         )
     ]
 
@@ -461,7 +464,16 @@ def fetch_and_match_notices(
         "source": "offline-fixture" if use_offline else "hwspr02-live",
         "as_of": effective_as_of.isoformat(),
         "filters": {
-            "region": target_region or None,
+            "region": (
+                None
+                if not target_regions
+                else (
+                    target_regions[0]
+                    if len(target_regions) == 1
+                    else ", ".join(target_regions)
+                )
+            ),
+            "regions": target_regions,
             "supply_type": (
                 None
                 if (not target_supply or target_supply.lower() == "all")

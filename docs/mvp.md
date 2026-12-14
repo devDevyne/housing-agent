@@ -30,7 +30,7 @@ flowchart TD
 | 입력 | 담는 정보 |
 | --- | --- |
 | 공고 | 공고 ID, 버전, 출처 URL, PDF 페이지 번호가 붙은 정리 텍스트 |
-| 사용자 선호 | 희망 지역(`preferred_region` 또는 `preferred_regions`, replay 한정 복수 지역), 보증금·월세 상한, 최소 주택형, 선택 기준(`preference_priority`: `min_deposit`·`min_rent`·`max_area`) |
+| 사용자 선호 | 희망 지역(`preferred_region` 또는 `preferred_regions`, `replay`·`fetch-notices` 복수 지역 지원), 보증금·월세 상한, 최소 주택형, 선택 기준(`preference_priority`: `min_deposit`·`min_rent`·`max_area`) |
 | 사전 검토 정보 | 출생일, 무주택·혼인 여부, 가구원 수, 자녀 여부, 월평균소득, 총자산, 자동차가액, 청약저축 가입 증명 가능 여부 |
 | 이벤트 | 이벤트 ID와 시각, 유형, 공고 파일 경로 또는 변경할 프로필 항목 |
 
@@ -49,7 +49,7 @@ flowchart TD
 | 구성 | 역할 | 코드 |
 | --- | --- | --- |
 | CLI | 이벤트 재생, 신청 의사, 승인·거절, 실행 기록 조회·일괄 내보내기(`export-traces`), 실공고 알림 조회(`fetch-notices`), 모의 서버 시작을 제공한다. | [cli.py](../src/housing_agent/cli.py) |
-| 실공고 수집 | 마이홈포털 `HWSPR02` OpenAPI(실호출) 또는 로컬 JSON 스냅샷(`--offline`)에서 공고를 조회해 조건 필터링과 `seen_notices` 중복 알림 억제를 수행한다. | [notices.py](../src/housing_agent/notices.py) |
+| 실공고 수집 | 마이홈포털 `HWSPR02` OpenAPI(실호출) 또는 로컬 JSON 스냅샷(`--offline`)에서 공고를 조회해 복수 지역·조건 필터링과 `seen_notices` 중복 알림 억제·개시일(`opened`) 재알림을 수행한다. | [notices.py](../src/housing_agent/notices.py) |
 | 실전 청약 산출물 | 제안 주택형에 대해 공고 근거 기반 제출서류 체크리스트, 보증금↔월세 전환 비교, 일정 브리핑과 `briefing.md`·`schedule.ics` 내보내기를 생성한다. | [artifacts.py](../src/housing_agent/artifacts.py) |
 | 사전 검토 | 페이지별 텍스트에서 금액·날짜·주택형을 읽고, 접수기간과 프로필을 대조한다. 명확한 불일치와 누락은 모델 호출 전에 처리한다. | [domain.py](../src/housing_agent/domain.py) · [review.py](../src/housing_agent/review.py) |
 | Deep Agents | 공고와 프로필을 조회해 제안·확인 필요·생략 여부, 후보 주택형, 근거 페이지를 반환한다. OpenRouter 연결에서는 구조화된 결과도 도구 호출로 받는다. | [review.py](../src/housing_agent/review.py) |
@@ -62,7 +62,7 @@ Deep Agents에는 세 가지 조회 도구를 제공한다.
 - `read_notice_page(page)`는 한 페이지의 정리 텍스트를 읽고 페이지 번호와 조회 성공 여부를 기록한다.
 - `read_profile()`은 희망 조건과 사전 검토 정보를 읽는다. 신청자 별칭은 이 도구의 반환값에서 제외한다. 이전에 거절한 초안은 PII 없는 `rejection_history`(정제된 거절 사유 포함, 신뢰할 수 없는 데이터)로 함께 반환하며, 거절되지 않은 적합 후보를 우선 제안하되 모두 거절된 경우에만 재제안한다.
 
-백엔드는 에이전트가 고른 주택형이 사전 검토를 통과했고 필수 페이지를 실제로 조회했는지 확인한다. `16A형` 같은 표기는 `16A`로 정리하며, 사용자에게 보여주는 금액과 일정은 공고 데이터에서 채운다. 신청서 제출은 CLI에서 승인한 뒤에 실행된다.
+백엔드는 에이전트가 고른 주택형이 사전 검토를 통과했고 필수 페이지를 실제로 조회했는지 확인한다. `16A형` 같은 표기는 `16A`로 정리하며, 사용자에게 보여주는 금액과 일정은 공고 데이터에서 채운다. 또한 에이전트 판단 근거(`agent_review.reason`)는 전 경로 PII 마스킹 및 인젝션·URL·금지 주장 출력 안전 필터링을 거쳐 보존되며, 신청서 제출은 CLI에서 승인한 뒤에 실행된다.
 
 ## 4. 승인, 정정, 재시도
 

@@ -75,7 +75,7 @@ def build_conversion(facts: NoticeFacts, option: HousingType, profile: Profile):
         "rounding": ROUNDING,
         "note": CONVERSION_NOTE,
         "scenarios": scenarios,
-        "evidence_pages": [3, 5],
+        "evidence_pages": [4 if profile.monthly_income_won == 0 else 3, 5],
     }
 
 

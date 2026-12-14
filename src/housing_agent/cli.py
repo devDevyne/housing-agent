@@ -68,7 +68,7 @@ def parser():
     fetch_cmd.add_argument(
         "--region",
         default=None,
-        help="희망 지역 필터 (미지정 시 프로필 preferred_region 사용)",
+        help="희망 지역 필터 (미지정 시 프로필 preferred_region/preferred_regions 사용)",
     )
     fetch_cmd.add_argument(
         "--supply-type",
