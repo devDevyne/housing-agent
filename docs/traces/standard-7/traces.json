@@ -1,0 +1,1182 @@
+{
+  "trace_count": 7,
+  "summary": {
+    "outcomes": {
+      "clarify": 1,
+      "propose": 3,
+      "silent": 3
+    },
+    "agent_invoked_count": 3,
+    "draft_statuses": {
+      "rejected": 1,
+      "submitted": 1,
+      "superseded": 1
+    }
+  },
+  "traces": [
+    {
+      "event_id": "published-v1",
+      "input": {
+        "at": "2026-12-21T11:00:00+09:00",
+        "changes": null,
+        "effective_profile": {
+          "birth_date": "2000-04-08",
+          "has_children": false,
+          "household_size": 1,
+          "married": false,
+          "max_deposit_won": 40000000,
+          "max_rent_won": 230000,
+          "minimum_area_type": 16,
+          "monthly_income_won": 3100000,
+          "owns_home": false,
+          "preference_priority": "min_deposit",
+          "preferred_region": "부천시",
+          "preferred_regions": null,
+          "savings_proof_available": true,
+          "total_assets_won": 65000000,
+          "vehicle_won": 0
+        },
+        "id": "published-v1",
+        "notice": "../notice/original.json",
+        "notice_snapshot": {
+          "notice_id": "lh-bucheon-20261207-sangdong",
+          "pages": {
+            "15": "인터넷(PC·모바일) 접수기간: 2026-12-21 10:00 ~ 2026-12-23 16:00 (KST)\n서류제출대상자 발표: 2027-01-07 14:00 (KST)\n서류접수기간: 2027-01-07 ~ 2027-01-13\n당첨자 발표: 2027-05-14 14:00 (KST)",
+            "16": "발급·제출 조건: 공고일 2026-12-07 이후 발급분, 온라인 MY서비스 또는 등기우편 제출\n- 개인정보 수집·이용·제공 동의서\n- 주민등록표등본\n- 주민등록표초본\n- 가족관계증명서(상세)\n- 소득·재직 증빙서류(소득 있는 청년)\n- 주택청약종합저축 가입사실증명서(입주 전, 9쪽 연계)",
+            "3": "부천상동 행복주택 | 경기도 부천시 원미구 부일로 232\n청년 계층 기본 임대조건. 표의 임대보증금 합계를 원 단위로 환산.\n16A | 보증금 43,844,000원 | 월세 182,680원\n26A | 보증금 67,096,000원 | 월세 279,570원\n36A | 보증금 91,789,000원 | 월세 382,450원",
+            "4": "소득이 없는 청년 계층에는 동일 면적의 대학생 계층 임대조건이 적용된다.",
+            "5": "임대보증금·월임대료 상호전환. 전환 단위 1,000,000원.\n보증금 증액(월세 감액) 전환이율 연 6.0%.\n보증금 감액(월세 증액) 전환이율 연 3.5%.\n월 임대료 최대 60% 감액, 기본 보증금 최대 60% 감액 가능.\n실제 계약 전환이율은 계약 시점의 LH 공고에 따름.",
+            "8": "청년 계층 일반공급. 공고일 2026-12-07 기준 무주택 및 미혼.\n청년 출생일 1986-12-08 ~ 2007-12-07\n1인 가구 월평균소득 4,576,036원 이하",
+            "9": "기본 총자산 251,000,000원 이하, 자동차가액 45,420,000원 이하.\n입주 전까지 주택청약종합저축 또는 청약저축 가입사실 증명."
+          },
+          "simulated_revision": false,
+          "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421",
+          "version": 1
+        },
+        "type": "notice.published"
+      },
+      "result": {
+        "agent_invoked": false,
+        "application_window": "open",
+        "checks": {
+          "incompatible": [],
+          "missing": []
+        },
+        "engine": "deepagents",
+        "event_id": "published-v1",
+        "event_time": "2026-12-21T11:00:00+09:00",
+        "evidence_pages": [
+          3,
+          8,
+          9
+        ],
+        "metadata": {
+          "duration_ms": 0,
+          "external_trace": null,
+          "model_id": null,
+          "run_id": null,
+          "token_usage": null
+        },
+        "notice_id": "lh-bucheon-20261207-sangdong",
+        "notice_version": 1,
+        "outcome": "silent",
+        "reason": "선호 또는 검토한 공고 조건에 맞지 않습니다.",
+        "simulated_revision": false,
+        "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421",
+        "trace": []
+      },
+      "metadata": {
+        "duration_ms": 0,
+        "external_trace": null,
+        "model_id": null,
+        "run_id": null,
+        "token_usage": null
+      },
+      "duplicate_count": 0,
+      "draft": null
+    },
+    {
+      "event_id": "budget-increased",
+      "input": {
+        "at": "2026-12-21T11:01:00+09:00",
+        "changes": {
+          "max_deposit_won": 50000000
+        },
+        "effective_profile": {
+          "birth_date": "2000-04-08",
+          "has_children": false,
+          "household_size": 1,
+          "married": false,
+          "max_deposit_won": 50000000,
+          "max_rent_won": 230000,
+          "minimum_area_type": 16,
+          "monthly_income_won": 3100000,
+          "owns_home": false,
+          "preference_priority": "min_deposit",
+          "preferred_region": "부천시",
+          "preferred_regions": null,
+          "savings_proof_available": true,
+          "total_assets_won": 65000000,
+          "vehicle_won": 0
+        },
+        "id": "budget-increased",
+        "notice": null,
+        "notice_snapshot": null,
+        "type": "profile.updated"
+      },
+      "result": {
+        "agent_invoked": true,
+        "agent_review": {
+          "evidence_pages": [
+            3,
+            9,
+            15,
+            16
+          ],
+          "filter_reasons": [],
+          "housing_type": "16A",
+          "outcome": "propose",
+          "reason": "신청자 연령·미혼·무자녀·1인 가구 조건이 행복주택 청년 일반공급 자격(생년월일 1986~2007, 월소득 4,576,036원 이하)에 모두 부합합니다. 최선호 조건인 최소 보증금(16A: 43,844,000원·월세 182,680원)이 최대 보증금 5,000만원·월세 23만원 이내이며, 희망 지역 부천시와도 일치합니다.",
+          "reason_filtered": false
+        },
+        "application": {
+          "applicant_alias": "가상 신청자 김하나",
+          "category": "청년 일반공급",
+          "closes_at": "2026-12-23T16:00:00+09:00",
+          "code": "16A",
+          "complex_name": "부천상동 행복주택",
+          "deposit_won": 43844000,
+          "notice_id": "lh-bucheon-20261207-sangdong",
+          "notice_version": 1,
+          "opens_at": "2026-12-21T10:00:00+09:00",
+          "rent_won": 182680,
+          "simulated_revision": false,
+          "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421"
+        },
+        "application_window": "open",
+        "artifacts": {
+          "checklist": [
+            {
+              "evidence_page": 16,
+              "item": "발급·제출 조건: 공고일 2026-12-07 이후 발급분, 온라인 MY서비스 또는 등기우편 제출"
+            },
+            {
+              "evidence_page": 16,
+              "item": "개인정보 수집·이용·제공 동의서"
+            },
+            {
+              "evidence_page": 16,
+              "item": "주민등록표등본"
+            },
+            {
+              "evidence_page": 16,
+              "item": "주민등록표초본"
+            },
+            {
+              "evidence_page": 16,
+              "item": "가족관계증명서(상세)"
+            },
+            {
+              "evidence_page": 16,
+              "item": "소득·재직 증빙서류(소득 있는 청년)"
+            },
+            {
+              "evidence_page": 16,
+              "item": "주택청약종합저축 가입사실증명서(입주 전, 9쪽 연계)"
+            }
+          ],
+          "conversion": {
+            "available": true,
+            "deposit_decrease_rate_pct": 3.5,
+            "deposit_increase_rate_pct": 6.0,
+            "evidence_pages": [
+              3,
+              5
+            ],
+            "housing_type": "16A",
+            "max_deposit_cut_pct": 60,
+            "max_rent_cut_pct": 60,
+            "note": "실제 계약 전환이율·금액은 계약 시점의 LH 공고를 따릅니다. 참고용 모의 계산입니다.",
+            "rounding": "월세 환산액은 원 미만 절사(보증금 변동액 x 연 이율 / 12)",
+            "scenarios": [
+              {
+                "deposit_delta_won": 0,
+                "deposit_won": 43844000,
+                "name": "base",
+                "rent_delta_won": 0,
+                "rent_won": 182680
+              },
+              {
+                "deposit_delta_won": 21000000,
+                "deposit_won": 64844000,
+                "name": "max_deposit_increase",
+                "rent_delta_won": -105000,
+                "rent_won": 77680
+              },
+              {
+                "deposit_delta_won": -26000000,
+                "deposit_won": 17844000,
+                "name": "max_deposit_decrease",
+                "rent_delta_won": 75833,
+                "rent_won": 258513
+              },
+              {
+                "deposit_delta_won": -16000000,
+                "deposit_won": 27844000,
+                "name": "budget_recommended",
+                "rent_delta_won": 46666,
+                "rent_won": 229346
+              }
+            ],
+            "unit_won": 1000000
+          },
+          "evidence_pages": [
+            3,
+            5,
+            15,
+            16
+          ],
+          "schedule": [
+            {
+              "all_day": false,
+              "end": "2026-12-23T16:00:00+09:00",
+              "evidence_page": 15,
+              "start": "2026-12-21T10:00:00+09:00",
+              "title": "인터넷 접수기간"
+            },
+            {
+              "all_day": false,
+              "end": null,
+              "evidence_page": 15,
+              "start": "2027-01-07T14:00:00+09:00",
+              "title": "서류제출대상자 발표"
+            },
+            {
+              "all_day": true,
+              "end": "2027-01-13",
+              "evidence_page": 15,
+              "start": "2027-01-07",
+              "title": "서류접수기간"
+            },
+            {
+              "all_day": false,
+              "end": null,
+              "evidence_page": 15,
+              "start": "2027-05-14T14:00:00+09:00",
+              "title": "당첨자 발표"
+            }
+          ]
+        },
+        "can_approve_now": true,
+        "checks": {
+          "incompatible": [],
+          "missing": []
+        },
+        "engine": "deepagents",
+        "event_id": "budget-increased",
+        "event_time": "2026-12-21T11:01:00+09:00",
+        "evidence_pages": [
+          3,
+          4,
+          8,
+          9,
+          15,
+          16
+        ],
+        "metadata": {
+          "duration_ms": 24943,
+          "external_trace": null,
+          "model_id": "nvidia/nemotron-3.5-lightning:free",
+          "run_id": "e3364f36-feec-4dd1-ab5c-ac5514c46512",
+          "token_usage": {
+            "input_tokens": 9734,
+            "output_tokens": 2940,
+            "total_tokens": 12674
+          }
+        },
+        "notice_id": "lh-bucheon-20261207-sangdong",
+        "notice_version": 1,
+        "outcome": "propose",
+        "reason": "부천상동 행복주택 16A형은 희망 지역과 예산에 맞습니다. 기본 보증금 43,844,000원, 월 임대료 182,680원입니다.",
+        "simulated_revision": false,
+        "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421",
+        "trace": [
+          {
+            "tool": "read_profile"
+          },
+          {
+            "found": true,
+            "page": 3,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 4,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 5,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 8,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 9,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 15,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 16,
+            "tool": "read_notice_page"
+          }
+        ]
+      },
+      "metadata": {
+        "duration_ms": 24943,
+        "external_trace": null,
+        "model_id": "nvidia/nemotron-3.5-lightning:free",
+        "run_id": "e3364f36-feec-4dd1-ab5c-ac5514c46512",
+        "token_usage": {
+          "input_tokens": 9734,
+          "output_tokens": 2940,
+          "total_tokens": 12674
+        }
+      },
+      "duplicate_count": 1,
+      "draft": {
+        "id": "e1b61435-4231-402d-a094-9e31ba5fdc68",
+        "event_id": "budget-increased",
+        "notice_id": "lh-bucheon-20261207-sangdong",
+        "status": "superseded",
+        "application": {
+          "applicant_alias": "가상 신청자 김하나",
+          "category": "청년 일반공급",
+          "closes_at": "2026-12-23T16:00:00+09:00",
+          "code": "16A",
+          "complex_name": "부천상동 행복주택",
+          "deposit_won": 43844000,
+          "notice_id": "lh-bucheon-20261207-sangdong",
+          "notice_version": 1,
+          "opens_at": "2026-12-21T10:00:00+09:00",
+          "rent_won": 182680,
+          "simulated_revision": false,
+          "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421"
+        },
+        "approved_at": null,
+        "receipt": null,
+        "rejection": null,
+        "simulated_submission": true
+      }
+    },
+    {
+      "event_id": "correction-v2",
+      "input": {
+        "at": "2026-12-21T11:02:00+09:00",
+        "changes": null,
+        "effective_profile": {
+          "birth_date": "2000-04-08",
+          "has_children": false,
+          "household_size": 1,
+          "married": false,
+          "max_deposit_won": 50000000,
+          "max_rent_won": 230000,
+          "minimum_area_type": 16,
+          "monthly_income_won": 3100000,
+          "owns_home": false,
+          "preference_priority": "min_deposit",
+          "preferred_region": "부천시",
+          "preferred_regions": null,
+          "savings_proof_available": true,
+          "total_assets_won": 65000000,
+          "vehicle_won": 0
+        },
+        "id": "correction-v2",
+        "notice": "../notice/correction.json",
+        "notice_snapshot": {
+          "notice_id": "lh-bucheon-20261207-sangdong",
+          "pages": {
+            "15": "[데모용 정정, 실제 LH 일정 아님] 인터넷 접수기간: 2026-12-21 10:00 ~ 2026-12-22 16:00 (KST)\n서류제출대상자 발표: 2027-01-07 14:00 (KST)\n서류접수기간: 2027-01-07 ~ 2027-01-13\n당첨자 발표: 2027-05-14 14:00 (KST)",
+            "16": "발급·제출 조건: 공고일 2026-12-07 이후 발급분, 온라인 MY서비스 또는 등기우편 제출\n- 개인정보 수집·이용·제공 동의서\n- 주민등록표등본\n- 주민등록표초본\n- 가족관계증명서(상세)\n- 소득·재직 증빙서류(소득 있는 청년)\n- 주택청약종합저축 가입사실증명서(입주 전, 9쪽 연계)",
+            "3": "부천상동 행복주택 | 경기도 부천시 원미구 부일로 232\n청년 계층 기본 임대조건. 표의 임대보증금 합계를 원 단위로 환산.\n16A | 보증금 43,844,000원 | 월세 182,680원\n26A | 보증금 67,096,000원 | 월세 279,570원\n36A | 보증금 91,789,000원 | 월세 382,450원",
+            "4": "소득이 없는 청년 계층에는 동일 면적의 대학생 계층 임대조건이 적용된다.",
+            "5": "임대보증금·월임대료 상호전환. 전환 단위 1,000,000원.\n보증금 증액(월세 감액) 전환이율 연 6.0%.\n보증금 감액(월세 증액) 전환이율 연 3.5%.\n월 임대료 최대 60% 감액, 기본 보증금 최대 60% 감액 가능.\n실제 계약 전환이율은 계약 시점의 LH 공고에 따름.",
+            "8": "청년 계층 일반공급. 공고일 2026-12-07 기준 무주택 및 미혼.\n청년 출생일 1986-12-08 ~ 2007-12-07\n1인 가구 월평균소득 4,576,036원 이하",
+            "9": "기본 총자산 251,000,000원 이하, 자동차가액 45,420,000원 이하.\n입주 전까지 주택청약종합저축 또는 청약저축 가입사실 증명."
+          },
+          "simulated_revision": true,
+          "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421",
+          "version": 2
+        },
+        "type": "notice.corrected"
+      },
+      "result": {
+        "agent_invoked": true,
+        "agent_review": {
+          "evidence_pages": [
+            3,
+            8,
+            9
+          ],
+          "filter_reasons": [
+            "pii_masked"
+          ],
+          "housing_type": "16A",
+          "outcome": "propose",
+          "reason": "본 청구자는 부천시 거주 미혼 1인 청년으로, 월평균소득 [비공개]·총자산 65억원으로 청년 계층 자격(연소득 457만원 이하, 총자산 251억원 이하)을 모두 충족합니다. 공고 제16A 호실은 보증금 43.844만원·월세 182,680원으로, 사용자 최대 보증금 5천만원·월세 23만원 조건을 모두 만족하며 min_deposit 선호에 부합합니다.",
+          "reason_filtered": true
+        },
+        "application": {
+          "applicant_alias": "가상 신청자 김하나",
+          "category": "청년 일반공급",
+          "closes_at": "2026-12-22T16:00:00+09:00",
+          "code": "16A",
+          "complex_name": "부천상동 행복주택",
+          "deposit_won": 43844000,
+          "notice_id": "lh-bucheon-20261207-sangdong",
+          "notice_version": 2,
+          "opens_at": "2026-12-21T10:00:00+09:00",
+          "rent_won": 182680,
+          "simulated_revision": true,
+          "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421"
+        },
+        "application_window": "open",
+        "artifacts": {
+          "checklist": [
+            {
+              "evidence_page": 16,
+              "item": "발급·제출 조건: 공고일 2026-12-07 이후 발급분, 온라인 MY서비스 또는 등기우편 제출"
+            },
+            {
+              "evidence_page": 16,
+              "item": "개인정보 수집·이용·제공 동의서"
+            },
+            {
+              "evidence_page": 16,
+              "item": "주민등록표등본"
+            },
+            {
+              "evidence_page": 16,
+              "item": "주민등록표초본"
+            },
+            {
+              "evidence_page": 16,
+              "item": "가족관계증명서(상세)"
+            },
+            {
+              "evidence_page": 16,
+              "item": "소득·재직 증빙서류(소득 있는 청년)"
+            },
+            {
+              "evidence_page": 16,
+              "item": "주택청약종합저축 가입사실증명서(입주 전, 9쪽 연계)"
+            }
+          ],
+          "conversion": {
+            "available": true,
+            "deposit_decrease_rate_pct": 3.5,
+            "deposit_increase_rate_pct": 6.0,
+            "evidence_pages": [
+              3,
+              5
+            ],
+            "housing_type": "16A",
+            "max_deposit_cut_pct": 60,
+            "max_rent_cut_pct": 60,
+            "note": "실제 계약 전환이율·금액은 계약 시점의 LH 공고를 따릅니다. 참고용 모의 계산입니다.",
+            "rounding": "월세 환산액은 원 미만 절사(보증금 변동액 x 연 이율 / 12)",
+            "scenarios": [
+              {
+                "deposit_delta_won": 0,
+                "deposit_won": 43844000,
+                "name": "base",
+                "rent_delta_won": 0,
+                "rent_won": 182680
+              },
+              {
+                "deposit_delta_won": 21000000,
+                "deposit_won": 64844000,
+                "name": "max_deposit_increase",
+                "rent_delta_won": -105000,
+                "rent_won": 77680
+              },
+              {
+                "deposit_delta_won": -26000000,
+                "deposit_won": 17844000,
+                "name": "max_deposit_decrease",
+                "rent_delta_won": 75833,
+                "rent_won": 258513
+              },
+              {
+                "deposit_delta_won": -16000000,
+                "deposit_won": 27844000,
+                "name": "budget_recommended",
+                "rent_delta_won": 46666,
+                "rent_won": 229346
+              }
+            ],
+            "unit_won": 1000000
+          },
+          "evidence_pages": [
+            3,
+            5,
+            15,
+            16
+          ],
+          "schedule": [
+            {
+              "all_day": false,
+              "end": "2026-12-22T16:00:00+09:00",
+              "evidence_page": 15,
+              "start": "2026-12-21T10:00:00+09:00",
+              "title": "인터넷 접수기간"
+            },
+            {
+              "all_day": false,
+              "end": null,
+              "evidence_page": 15,
+              "start": "2027-01-07T14:00:00+09:00",
+              "title": "서류제출대상자 발표"
+            },
+            {
+              "all_day": true,
+              "end": "2027-01-13",
+              "evidence_page": 15,
+              "start": "2027-01-07",
+              "title": "서류접수기간"
+            },
+            {
+              "all_day": false,
+              "end": null,
+              "evidence_page": 15,
+              "start": "2027-05-14T14:00:00+09:00",
+              "title": "당첨자 발표"
+            }
+          ]
+        },
+        "can_approve_now": true,
+        "checks": {
+          "incompatible": [],
+          "missing": []
+        },
+        "engine": "deepagents",
+        "event_id": "correction-v2",
+        "event_time": "2026-12-21T11:02:00+09:00",
+        "evidence_pages": [
+          3,
+          4,
+          8,
+          9,
+          15
+        ],
+        "metadata": {
+          "duration_ms": 24874,
+          "external_trace": null,
+          "model_id": "nvidia/nemotron-3.5-lightning:free",
+          "run_id": "147e07d5-a97c-47bd-9dbe-cbd54571237f",
+          "token_usage": {
+            "input_tokens": 49205,
+            "output_tokens": 2865,
+            "total_tokens": 52070
+          }
+        },
+        "notice_id": "lh-bucheon-20261207-sangdong",
+        "notice_version": 2,
+        "outcome": "propose",
+        "reason": "부천상동 행복주택 16A형은 희망 지역과 예산에 맞습니다. 기본 보증금 43,844,000원, 월 임대료 182,680원입니다.",
+        "simulated_revision": true,
+        "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421",
+        "trace": [
+          {
+            "tool": "read_profile"
+          },
+          {
+            "found": true,
+            "page": 3,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 4,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 5,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 8,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 9,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 15,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 16,
+            "tool": "read_notice_page"
+          }
+        ]
+      },
+      "metadata": {
+        "duration_ms": 24874,
+        "external_trace": null,
+        "model_id": "nvidia/nemotron-3.5-lightning:free",
+        "run_id": "147e07d5-a97c-47bd-9dbe-cbd54571237f",
+        "token_usage": {
+          "input_tokens": 49205,
+          "output_tokens": 2865,
+          "total_tokens": 52070
+        }
+      },
+      "duplicate_count": 0,
+      "draft": {
+        "id": "cf0cd1d8-6da8-47f3-92e8-3f39a1343210",
+        "event_id": "correction-v2",
+        "notice_id": "lh-bucheon-20261207-sangdong",
+        "status": "rejected",
+        "application": {
+          "applicant_alias": "가상 신청자 김하나",
+          "category": "청년 일반공급",
+          "closes_at": "2026-12-22T16:00:00+09:00",
+          "code": "16A",
+          "complex_name": "부천상동 행복주택",
+          "deposit_won": 43844000,
+          "notice_id": "lh-bucheon-20261207-sangdong",
+          "notice_version": 2,
+          "opens_at": "2026-12-21T10:00:00+09:00",
+          "rent_won": 182680,
+          "simulated_revision": true,
+          "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421"
+        },
+        "approved_at": null,
+        "receipt": null,
+        "rejection": "일정 재검토 필요",
+        "simulated_submission": true
+      }
+    },
+    {
+      "event_id": "income-unknown",
+      "input": {
+        "at": "2026-12-21T11:03:00+09:00",
+        "changes": {
+          "monthly_income_won": null
+        },
+        "effective_profile": {
+          "birth_date": "2000-04-08",
+          "has_children": false,
+          "household_size": 1,
+          "married": false,
+          "max_deposit_won": 50000000,
+          "max_rent_won": 230000,
+          "minimum_area_type": 16,
+          "monthly_income_won": null,
+          "owns_home": false,
+          "preference_priority": "min_deposit",
+          "preferred_region": "부천시",
+          "preferred_regions": null,
+          "savings_proof_available": true,
+          "total_assets_won": 65000000,
+          "vehicle_won": 0
+        },
+        "id": "income-unknown",
+        "notice": null,
+        "notice_snapshot": null,
+        "type": "profile.updated"
+      },
+      "result": {
+        "agent_invoked": false,
+        "application_window": "open",
+        "checks": {
+          "incompatible": [],
+          "missing": [
+            "월평균소득"
+          ]
+        },
+        "engine": "deepagents",
+        "event_id": "income-unknown",
+        "event_time": "2026-12-21T11:03:00+09:00",
+        "evidence_pages": [
+          8,
+          9
+        ],
+        "metadata": {
+          "duration_ms": 0,
+          "external_trace": null,
+          "model_id": null,
+          "run_id": null,
+          "token_usage": null
+        },
+        "notice_id": "lh-bucheon-20261207-sangdong",
+        "notice_version": 2,
+        "outcome": "clarify",
+        "reason": "신청 판단 전에 프로필 정보를 확인해 주세요.",
+        "simulated_revision": true,
+        "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421",
+        "trace": []
+      },
+      "metadata": {
+        "duration_ms": 0,
+        "external_trace": null,
+        "model_id": null,
+        "run_id": null,
+        "token_usage": null
+      },
+      "duplicate_count": 0,
+      "draft": null
+    },
+    {
+      "event_id": "income-restored",
+      "input": {
+        "at": "2026-12-21T11:04:00+09:00",
+        "changes": {
+          "monthly_income_won": 3100000
+        },
+        "effective_profile": {
+          "birth_date": "2000-04-08",
+          "has_children": false,
+          "household_size": 1,
+          "married": false,
+          "max_deposit_won": 50000000,
+          "max_rent_won": 230000,
+          "minimum_area_type": 16,
+          "monthly_income_won": 3100000,
+          "owns_home": false,
+          "preference_priority": "min_deposit",
+          "preferred_region": "부천시",
+          "preferred_regions": null,
+          "savings_proof_available": true,
+          "total_assets_won": 65000000,
+          "vehicle_won": 0
+        },
+        "id": "income-restored",
+        "notice": null,
+        "notice_snapshot": null,
+        "type": "profile.updated"
+      },
+      "result": {
+        "agent_invoked": true,
+        "agent_review": {
+          "evidence_pages": [
+            3,
+            8,
+            15
+          ],
+          "filter_reasons": [
+            "pii_masked"
+          ],
+          "housing_type": "16A",
+          "outcome": "propose",
+          "reason": "만 26세, 미혼, 무자녀 요건과 월평균소득 [비공개], 총자산 [비공개] 등 모든 자격 요건을 충족합니다. 선호도 우선순위인 최소 보증금 조건을 만족하는 16A형을 추천합니다.",
+          "reason_filtered": true
+        },
+        "application": {
+          "applicant_alias": "가상 신청자 김하나",
+          "category": "청년 일반공급",
+          "closes_at": "2026-12-22T16:00:00+09:00",
+          "code": "16A",
+          "complex_name": "부천상동 행복주택",
+          "deposit_won": 43844000,
+          "notice_id": "lh-bucheon-20261207-sangdong",
+          "notice_version": 2,
+          "opens_at": "2026-12-21T10:00:00+09:00",
+          "rent_won": 182680,
+          "simulated_revision": true,
+          "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421"
+        },
+        "application_window": "open",
+        "artifacts": {
+          "checklist": [
+            {
+              "evidence_page": 16,
+              "item": "발급·제출 조건: 공고일 2026-12-07 이후 발급분, 온라인 MY서비스 또는 등기우편 제출"
+            },
+            {
+              "evidence_page": 16,
+              "item": "개인정보 수집·이용·제공 동의서"
+            },
+            {
+              "evidence_page": 16,
+              "item": "주민등록표등본"
+            },
+            {
+              "evidence_page": 16,
+              "item": "주민등록표초본"
+            },
+            {
+              "evidence_page": 16,
+              "item": "가족관계증명서(상세)"
+            },
+            {
+              "evidence_page": 16,
+              "item": "소득·재직 증빙서류(소득 있는 청년)"
+            },
+            {
+              "evidence_page": 16,
+              "item": "주택청약종합저축 가입사실증명서(입주 전, 9쪽 연계)"
+            }
+          ],
+          "conversion": {
+            "available": true,
+            "deposit_decrease_rate_pct": 3.5,
+            "deposit_increase_rate_pct": 6.0,
+            "evidence_pages": [
+              3,
+              5
+            ],
+            "housing_type": "16A",
+            "max_deposit_cut_pct": 60,
+            "max_rent_cut_pct": 60,
+            "note": "실제 계약 전환이율·금액은 계약 시점의 LH 공고를 따릅니다. 참고용 모의 계산입니다.",
+            "rounding": "월세 환산액은 원 미만 절사(보증금 변동액 x 연 이율 / 12)",
+            "scenarios": [
+              {
+                "deposit_delta_won": 0,
+                "deposit_won": 43844000,
+                "name": "base",
+                "rent_delta_won": 0,
+                "rent_won": 182680
+              },
+              {
+                "deposit_delta_won": 21000000,
+                "deposit_won": 64844000,
+                "name": "max_deposit_increase",
+                "rent_delta_won": -105000,
+                "rent_won": 77680
+              },
+              {
+                "deposit_delta_won": -26000000,
+                "deposit_won": 17844000,
+                "name": "max_deposit_decrease",
+                "rent_delta_won": 75833,
+                "rent_won": 258513
+              },
+              {
+                "deposit_delta_won": -16000000,
+                "deposit_won": 27844000,
+                "name": "budget_recommended",
+                "rent_delta_won": 46666,
+                "rent_won": 229346
+              }
+            ],
+            "unit_won": 1000000
+          },
+          "evidence_pages": [
+            3,
+            5,
+            15,
+            16
+          ],
+          "schedule": [
+            {
+              "all_day": false,
+              "end": "2026-12-22T16:00:00+09:00",
+              "evidence_page": 15,
+              "start": "2026-12-21T10:00:00+09:00",
+              "title": "인터넷 접수기간"
+            },
+            {
+              "all_day": false,
+              "end": null,
+              "evidence_page": 15,
+              "start": "2027-01-07T14:00:00+09:00",
+              "title": "서류제출대상자 발표"
+            },
+            {
+              "all_day": true,
+              "end": "2027-01-13",
+              "evidence_page": 15,
+              "start": "2027-01-07",
+              "title": "서류접수기간"
+            },
+            {
+              "all_day": false,
+              "end": null,
+              "evidence_page": 15,
+              "start": "2027-05-14T14:00:00+09:00",
+              "title": "당첨자 발표"
+            }
+          ]
+        },
+        "can_approve_now": true,
+        "checks": {
+          "incompatible": [],
+          "missing": []
+        },
+        "engine": "deepagents",
+        "event_id": "income-restored",
+        "event_time": "2026-12-21T11:04:00+09:00",
+        "evidence_pages": [
+          3,
+          4,
+          8,
+          9,
+          15
+        ],
+        "metadata": {
+          "duration_ms": 41294,
+          "external_trace": null,
+          "model_id": "nvidia/nemotron-3.5-lightning:free",
+          "run_id": "71fbdb57-19ee-4f1c-8cbd-6e9c08d6a92b",
+          "token_usage": {
+            "input_tokens": 14357,
+            "output_tokens": 5902,
+            "total_tokens": 20259
+          }
+        },
+        "notice_id": "lh-bucheon-20261207-sangdong",
+        "notice_version": 2,
+        "outcome": "propose",
+        "reason": "부천상동 행복주택 16A형은 희망 지역과 예산에 맞습니다. 기본 보증금 43,844,000원, 월 임대료 182,680원입니다.",
+        "simulated_revision": true,
+        "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421",
+        "trace": [
+          {
+            "tool": "read_profile"
+          },
+          {
+            "found": true,
+            "page": 3,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 4,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 5,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 8,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 9,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 15,
+            "tool": "read_notice_page"
+          },
+          {
+            "found": true,
+            "page": 16,
+            "tool": "read_notice_page"
+          }
+        ]
+      },
+      "metadata": {
+        "duration_ms": 41294,
+        "external_trace": null,
+        "model_id": "nvidia/nemotron-3.5-lightning:free",
+        "run_id": "71fbdb57-19ee-4f1c-8cbd-6e9c08d6a92b",
+        "token_usage": {
+          "input_tokens": 14357,
+          "output_tokens": 5902,
+          "total_tokens": 20259
+        }
+      },
+      "duplicate_count": 0,
+      "draft": {
+        "id": "b760210d-4474-4a9b-bb2f-7299be8806c6",
+        "event_id": "income-restored",
+        "notice_id": "lh-bucheon-20261207-sangdong",
+        "status": "submitted",
+        "application": {
+          "applicant_alias": "가상 신청자 김하나",
+          "category": "청년 일반공급",
+          "closes_at": "2026-12-22T16:00:00+09:00",
+          "code": "16A",
+          "complex_name": "부천상동 행복주택",
+          "deposit_won": 43844000,
+          "notice_id": "lh-bucheon-20261207-sangdong",
+          "notice_version": 2,
+          "opens_at": "2026-12-21T10:00:00+09:00",
+          "rent_won": 182680,
+          "simulated_revision": true,
+          "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421"
+        },
+        "approved_at": "2026-12-21T11:04:00+09:00",
+        "receipt": "MOCK-C0648D134F04",
+        "rejection": null,
+        "simulated_submission": true
+      }
+    },
+    {
+      "event_id": "savings-proof-unavailable",
+      "input": {
+        "at": "2026-12-21T11:05:00+09:00",
+        "changes": {
+          "savings_proof_available": false
+        },
+        "effective_profile": {
+          "birth_date": "2000-04-08",
+          "has_children": false,
+          "household_size": 1,
+          "married": false,
+          "max_deposit_won": 50000000,
+          "max_rent_won": 230000,
+          "minimum_area_type": 16,
+          "monthly_income_won": 3100000,
+          "owns_home": false,
+          "preference_priority": "min_deposit",
+          "preferred_region": "부천시",
+          "preferred_regions": null,
+          "savings_proof_available": false,
+          "total_assets_won": 65000000,
+          "vehicle_won": 0
+        },
+        "id": "savings-proof-unavailable",
+        "notice": null,
+        "notice_snapshot": null,
+        "type": "profile.updated"
+      },
+      "result": {
+        "agent_invoked": false,
+        "application_window": "open",
+        "checks": {
+          "incompatible": [
+            "입주 전 청약저축 가입 증명 가능 여부"
+          ],
+          "missing": []
+        },
+        "engine": "deepagents",
+        "event_id": "savings-proof-unavailable",
+        "event_time": "2026-12-21T11:05:00+09:00",
+        "evidence_pages": [
+          3,
+          8,
+          9
+        ],
+        "metadata": {
+          "duration_ms": 0,
+          "external_trace": null,
+          "model_id": null,
+          "run_id": null,
+          "token_usage": null
+        },
+        "notice_id": "lh-bucheon-20261207-sangdong",
+        "notice_version": 2,
+        "outcome": "silent",
+        "reason": "선호 또는 검토한 공고 조건에 맞지 않습니다.",
+        "simulated_revision": true,
+        "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421",
+        "trace": []
+      },
+      "metadata": {
+        "duration_ms": 0,
+        "external_trace": null,
+        "model_id": null,
+        "run_id": null,
+        "token_usage": null
+      },
+      "duplicate_count": 0,
+      "draft": null
+    },
+    {
+      "event_id": "after-close",
+      "input": {
+        "at": "2026-12-23T16:01:00+09:00",
+        "changes": null,
+        "effective_profile": {
+          "birth_date": "2000-04-08",
+          "has_children": false,
+          "household_size": 1,
+          "married": false,
+          "max_deposit_won": 50000000,
+          "max_rent_won": 230000,
+          "minimum_area_type": 16,
+          "monthly_income_won": 3100000,
+          "owns_home": false,
+          "preference_priority": "min_deposit",
+          "preferred_region": "부천시",
+          "preferred_regions": null,
+          "savings_proof_available": false,
+          "total_assets_won": 65000000,
+          "vehicle_won": 0
+        },
+        "id": "after-close",
+        "notice": "../notice/correction.json",
+        "notice_snapshot": {
+          "notice_id": "lh-bucheon-20261207-sangdong",
+          "pages": {
+            "15": "[데모용 정정, 실제 LH 일정 아님] 인터넷 접수기간: 2026-12-21 10:00 ~ 2026-12-22 16:00 (KST)\n서류제출대상자 발표: 2027-01-07 14:00 (KST)\n서류접수기간: 2027-01-07 ~ 2027-01-13\n당첨자 발표: 2027-05-14 14:00 (KST)",
+            "16": "발급·제출 조건: 공고일 2026-12-07 이후 발급분, 온라인 MY서비스 또는 등기우편 제출\n- 개인정보 수집·이용·제공 동의서\n- 주민등록표등본\n- 주민등록표초본\n- 가족관계증명서(상세)\n- 소득·재직 증빙서류(소득 있는 청년)\n- 주택청약종합저축 가입사실증명서(입주 전, 9쪽 연계)",
+            "3": "부천상동 행복주택 | 경기도 부천시 원미구 부일로 232\n청년 계층 기본 임대조건. 표의 임대보증금 합계를 원 단위로 환산.\n16A | 보증금 43,844,000원 | 월세 182,680원\n26A | 보증금 67,096,000원 | 월세 279,570원\n36A | 보증금 91,789,000원 | 월세 382,450원",
+            "4": "소득이 없는 청년 계층에는 동일 면적의 대학생 계층 임대조건이 적용된다.",
+            "5": "임대보증금·월임대료 상호전환. 전환 단위 1,000,000원.\n보증금 증액(월세 감액) 전환이율 연 6.0%.\n보증금 감액(월세 증액) 전환이율 연 3.5%.\n월 임대료 최대 60% 감액, 기본 보증금 최대 60% 감액 가능.\n실제 계약 전환이율은 계약 시점의 LH 공고에 따름.",
+            "8": "청년 계층 일반공급. 공고일 2026-12-07 기준 무주택 및 미혼.\n청년 출생일 1986-12-08 ~ 2007-12-07\n1인 가구 월평균소득 4,576,036원 이하",
+            "9": "기본 총자산 251,000,000원 이하, 자동차가액 45,420,000원 이하.\n입주 전까지 주택청약종합저축 또는 청약저축 가입사실 증명."
+          },
+          "simulated_revision": true,
+          "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421",
+          "version": 2
+        },
+        "type": "notice.corrected"
+      },
+      "result": {
+        "agent_invoked": false,
+        "application_window": "closed",
+        "checks": {
+          "incompatible": [
+            "입주 전 청약저축 가입 증명 가능 여부"
+          ],
+          "missing": []
+        },
+        "engine": "deepagents",
+        "event_id": "after-close",
+        "event_time": "2026-12-23T16:01:00+09:00",
+        "evidence_pages": [
+          15
+        ],
+        "metadata": {
+          "duration_ms": 0,
+          "external_trace": null,
+          "model_id": null,
+          "run_id": null,
+          "token_usage": null
+        },
+        "notice_id": "lh-bucheon-20261207-sangdong",
+        "notice_version": 2,
+        "outcome": "silent",
+        "reason": "접수 기간이 끝났습니다.",
+        "simulated_revision": true,
+        "source_url": "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421",
+        "trace": []
+      },
+      "metadata": {
+        "duration_ms": 0,
+        "external_trace": null,
+        "model_id": null,
+        "run_id": null,
+        "token_usage": null
+      },
+      "duplicate_count": 0,
+      "draft": null
+    }
+  ]
+}

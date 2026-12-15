@@ -1,0 +1,23 @@
+프로필
+  target_regions=['광명시', '부천시']
+    preference_priority=max_area  |  max_deposit_won=71000000
+    max_rent_won=300000  |  minimum_area_type=16
+    missing_checks=[]
+공고
+  notice_id=lh-bucheon-20261207-sangdong
+    version=1  |  complex_name=부천상동 행복주택
+    latest_event=bump-budget-multi  |  latest_outcome=propose
+    application_window=open  |  updated_at=2026-12-21T11:02:00+09:00
+    next_command=housing-agent apply --notice=lh-bucheon-20261207-sangdong bump-budget-multi
+  notice_id=lh-gwangmyeong-20261215-demo
+    version=1  |  complex_name=광명시흥 행복주택
+    latest_event=published-gwangmyeong-v1  |  latest_outcome=propose
+    application_window=open  |  updated_at=2026-12-21T11:02:00+09:00
+    next_command=housing-agent apply --notice=lh-gwangmyeong-20261215-demo published-gwangmyeong-v1
+신청서
+  draft_id=9ea8871a-0b0c-4782-9ef4-2fcca12c9bbb
+    event_id=published-v1  |  notice_id=lh-bucheon-20261207-sangdong
+    housing_type=26A  |  status=rejected
+    receipt=-  |  next_command=housing-agent trace published-v1
+신청서 상태 집계
+  rejected=1

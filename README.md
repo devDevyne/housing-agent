@@ -4,6 +4,12 @@ LH 행복주택 청년 공고가 들어오면 공고 원문과 신청자의 조�
 
 [MVP 설계 문서](docs/mvp.md)에서 에이전트의 판단 흐름, 승인 상태, 재시도 방식과 검증 사례를 볼 수 있습니다.
 
+## 해커톤 제출물
+
+2026 LangChain Personal Agent Hackathon · Team Devyne
+
+[제출 보고서 PDF](docs/submission/housing-agent-submission.pdf) · [Markdown 원본](docs/submission/housing-agent-submission.md) · [데모 영상](docs/submission/demo.mp4) · [실행 기록과 신청 브리핑](docs/traces/)
+
 ## 실행하기
 
 Python 3.12와 uv가 필요합니다. 저장소 루트에서 실행합니다.
