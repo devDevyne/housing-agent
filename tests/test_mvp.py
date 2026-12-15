@@ -3073,3 +3073,48 @@ def test_reviewer_run_config_and_external_trace_ref(tmp_path, monkeypatch, flag)
     assert traces[-1]["metadata"] == metadata
     assert graph.run_id in markdown
     assert fake_secret not in json_text and fake_secret not in markdown
+
+
+def test_token_usage_none_fields_and_history_preopen_next_command(tmp_path, monkeypatch):
+    import deepagents
+
+    message_batches = [
+        [AIMessage(content="", response_metadata={"token_usage": {"input_tokens": None, "output_tokens": None, "total_tokens": None}})],
+        [
+            AIMessage(content="", response_metadata={"token_usage": {"input_tokens": None, "output_tokens": None, "total_tokens": None}}),
+            AIMessage(content="", response_metadata={"token_usage": {"prompt_tokens": 12, "completion_tokens": None}}),
+        ],
+    ]
+
+    class ScriptedGraph:
+        def invoke(self, payload, config):
+            return {
+                "messages": message_batches.pop(0),
+                "structured_response": AgentReview(
+                    outcome="clarify", reason="추가 확인이 필요합니다.", evidence_pages=[]
+                ),
+            }
+
+    monkeypatch.setattr(deepagents, "create_deep_agent", lambda **kwargs: ScriptedGraph())
+    reviewer = DeepAgentsReviewer("test-model")
+    notice = Notice.model_validate(json.loads((EXAMPLES / "notice" / "original.json").read_text(encoding="utf-8")))
+    profile = artifact_profile(**WIDE_BUDGET)
+    at = datetime(2026, 12, 21, 12, tzinfo=KST)
+    assert workflow.decide(notice, profile, at, reviewer)["metadata"]["token_usage"] is None
+    assert workflow.decide(notice, profile, at, reviewer)["metadata"]["token_usage"] == {
+        "input_tokens": 12, "output_tokens": 0, "total_tokens": 12,
+    }
+
+    write_notice(tmp_path, notice_pages())
+    profile_path = scenario_profile(tmp_path, **WIDE_BUDGET)
+    pre_open_event = tmp_path / "preopen.json"
+    pre_open_event.write_text(json.dumps({
+        "id": "pre-open-1", "type": "notice.published",
+        "at": "2026-12-20T12:00:00+09:00", "notice": "notice.json",
+    }))
+    agent = workflow.Workflow(tmp_path / "preopen.sqlite")
+    agent.replay(pre_open_event, profile_path, ReplayReviewer())
+    agent.want_to_apply("pre-open-1")
+    expected_hint = "housing-agent trace pre-open-1"
+    assert agent.status()["drafts"][0]["next_command"] == expected_hint
+    assert agent.history()["drafts"][0]["next_command"] == expected_hint

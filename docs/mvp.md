@@ -48,7 +48,7 @@ flowchart TD
 
 | 구성 | 역할 | 코드 |
 | --- | --- | --- |
-| CLI | 이벤트 재생, 신청 의사, 승인·거절, 실행 기록 조회·일괄 내보내기(`export-traces`), 실공고 알림 조회(`fetch-notices`), 모의 서버 시작을 제공한다. | [cli.py](../src/housing_agent/cli.py) |
+| CLI | 이벤트 재생, 신청 의사, 승인·거절, 상태·이력 조회(`status`/`history`), 실행 기록 조회·일괄 내보내기(`export-traces`), 실공고 알림 조회(`fetch-notices`), 모의 서버 시작을 제공한다. | [cli.py](../src/housing_agent/cli.py) |
 | 실공고 수집 | 마이홈포털 `HWSPR02` OpenAPI(실호출) 또는 로컬 JSON 스냅샷(`--offline`)에서 공고를 조회해 복수 지역·조건 필터링과 `seen_notices` 중복 알림 억제·개시일(`opened`) 재알림을 수행한다. | [notices.py](../src/housing_agent/notices.py) |
 | 실전 청약 산출물 | 제안 주택형에 대해 공고 근거 기반 제출서류 체크리스트, 보증금↔월세 전환 비교, 일정 브리핑과 `briefing.md`·`schedule.ics` 내보내기를 생성한다. | [artifacts.py](../src/housing_agent/artifacts.py) |
 | 사전 검토 | 페이지 내용 패턴으로 역할(단지·기본/대학생 임대조건·자격·일정·전환·서류)을 자동 탐지해 다양한 주택형 코드(`16A`, `26A1`, `26A-1`, `36B` 등)와 금액·날짜를 읽고 접수기간과 프로필을 대조한다. 명확한 불일치와 누락은 모델 호출 전에 처리한다. | [domain.py](../src/housing_agent/domain.py) · [review.py](../src/housing_agent/review.py) |
