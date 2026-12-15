@@ -171,14 +171,23 @@ class DeepAgentsReviewer:
                 response = message.response_metadata
                 model_id = response.get("model_name") or response.get("model") or model_id
                 usage = message.usage_metadata or response.get("token_usage")
-                if usage:
-                    inputs = usage.get("input_tokens", usage.get("prompt_tokens", 0))
-                    outputs = usage.get("output_tokens", usage.get("completion_tokens", 0))
-                    if usage_totals is None:
-                        usage_totals = dict(input_tokens=0, output_tokens=0, total_tokens=0)
-                    usage_totals["input_tokens"] += inputs
-                    usage_totals["output_tokens"] += outputs
-                    usage_totals["total_tokens"] += usage.get("total_tokens", inputs + outputs)
+                if isinstance(usage, dict):
+                    inputs = usage.get("input_tokens")
+                    if inputs is None:
+                        inputs = usage.get("prompt_tokens")
+                    outputs = usage.get("output_tokens")
+                    if outputs is None:
+                        outputs = usage.get("completion_tokens")
+                    total = usage.get("total_tokens")
+                    if any(v is not None for v in (inputs, outputs, total)):
+                        inputs = int(inputs or 0)
+                        outputs = int(outputs or 0)
+                        total = int(total) if total is not None else inputs + outputs
+                        if usage_totals is None:
+                            usage_totals = dict(input_tokens=0, output_tokens=0, total_tokens=0)
+                        usage_totals["input_tokens"] += inputs
+                        usage_totals["output_tokens"] += outputs
+                        usage_totals["total_tokens"] += total
         if not model_id and isinstance(self.model, str):
             model_id = self.model.strip().removeprefix("openai:").removeprefix("openrouter:")
         tracing = any(

@@ -448,6 +448,12 @@ class Workflow:
             raise ValueError("--limit은 1 이상이어야 합니다.")
         sql_limit = -1 if limit is None else min(limit, 2**63 - 1)
         with transaction(self.path) as db:
+            state = db.execute("SELECT event_time FROM state WHERE singleton = 1").fetchone()
+            at = (
+                datetime.fromisoformat(state["event_time"])
+                if state and state["event_time"]
+                else None
+            )
             events = []
             for row in reversed(db.execute(
                 "SELECT * FROM events ORDER BY rowid DESC LIMIT ?",
@@ -469,7 +475,7 @@ class Workflow:
                     "notice_ids": notice_ids,
                 })
             drafts = [
-                _operation_draft(row)
+                _operation_draft(row, at)
                 for row in reversed(db.execute(
                     "SELECT * FROM drafts ORDER BY rowid DESC LIMIT ?",
                     (sql_limit,),
@@ -540,9 +546,16 @@ class Workflow:
         }
 
 
-def _operation_draft(row):
+def _operation_draft(row, at: datetime | None = None):
     status = row["status"]
-    if status in {"awaiting_approval", "submission_pending"}:
+    app = json.loads(row["application"])
+    can_approve = status in {"awaiting_approval", "submission_pending"}
+    if status == "awaiting_approval" and at is not None:
+        opens_raw, closes_raw = app.get("opens_at"), app.get("closes_at")
+        if opens_raw and closes_raw:
+            if at < datetime.fromisoformat(opens_raw) or at > datetime.fromisoformat(closes_raw):
+                can_approve = False
+    if can_approve:
         next_command = _command_hint("approve", row["id"])
     else:
         next_command = _command_hint("trace", row["event_id"])
@@ -550,7 +563,7 @@ def _operation_draft(row):
         "draft_id": row["id"],
         "event_id": row["event_id"],
         "notice_id": row["notice_id"],
-        "housing_type": json.loads(row["application"]).get("code"),
+        "housing_type": app.get("code"),
         "status": status,
         "receipt": row["receipt"],
         "next_command": next_command,
