@@ -8,6 +8,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from housing_agent.assistant import Assistant
 from housing_agent.mock_server import serve
 from housing_agent.notices import fetch_and_match_notices
 from housing_agent.review import DeepAgentsReviewer, ReplayReviewer
@@ -104,6 +105,15 @@ def parser():
         action="store_true",
         help="API 키 없이 examples/api/myhome_notices.json 스냅샷으로 조회",
     )
+    for mode in ("ask", "chat"):
+        command = commands.add_parser(mode, help="저장된 공고와 신청 상태를 자연어로 확인")
+        command.add_argument("--profile", type=Path, default=Path("examples/profile.json"))
+        command.add_argument("--model", default=os.getenv("HOUSING_AGENT_MODEL", "openai:gpt-4.1-mini"))
+        command.add_argument("--offline", action="store_true")
+        command.add_argument("--out", type=Path)
+        if mode == "ask":
+            command.add_argument("query")
+            command.add_argument("--json", action="store_true")
     server = commands.add_parser("serve-mock", help="루프백에서만 모의 접수 서버 실행")
     server.add_argument(
         "--receipts", type=Path, default=Path(".housing-receipts.sqlite")
@@ -118,6 +128,25 @@ def main():
     try:
         if args.command == "serve-mock":
             serve(args.port, args.receipts)
+            return 0
+        if args.command in {"ask", "chat"}:
+            assistant = Assistant(
+                workflow, args.profile, offline=args.offline, model=args.model, output_dir=args.out
+            )
+            if args.command == "ask":
+                response = assistant.respond(args.query)
+                print(json.dumps(response, ensure_ascii=False, indent=2) if args.json else response["text"])
+            else:
+                while True:
+                    try:
+                        query = input("질문> " if sys.stdin.isatty() else "").strip()
+                    except EOFError:
+                        break
+                    if not query:
+                        continue
+                    if query.lower() in {"exit", "quit", "/exit", "/quit", "종료"}:
+                        break
+                    print(assistant.respond(query, chat=True)["text"])
             return 0
         if args.command == "replay":
             reviewer = (

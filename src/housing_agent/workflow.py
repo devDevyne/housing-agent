@@ -5,6 +5,7 @@ import uuid
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 
 from housing_agent.artifacts import write_artifacts
@@ -38,6 +39,10 @@ CREATE TABLE IF NOT EXISTS notices (
 );
 """ + DRAFTS_TABLE
 DRAFT_COLUMNS = "id, event_id, notice_id, status, application, approved_at, receipt, rejection"
+ASSISTANT_PROFILE_FIELDS = frozenset({
+    "max_deposit_won", "max_rent_won", "minimum_area_type",
+    "preferred_region", "preferred_regions", "preference_priority",
+})
 FINALIZED = "status IN ('submission_pending', 'submitted')"
 OUTCOME_LABELS = {
     "propose": "신청 제안",
@@ -142,6 +147,15 @@ class Workflow:
                 (source.parent / event.notice).read_text()
             )
 
+        return self._replay(event, incoming, initial_profile, reviewer)
+
+    def update_preferences(self, changes: dict, initial_profile: Path, reviewer):
+        if not changes or not changes.keys() <= ASSISTANT_PROFILE_FIELDS:
+            raise ValueError("예산과 희망 조건만 변경할 수 있습니다.")
+        event = Event(id=str(uuid.uuid4()), type="profile.updated", at=datetime.now(KST), changes=changes)
+        return self._replay(event, None, initial_profile, reviewer, clamp_time=True)
+
+    def _replay(self, event, incoming, initial_profile, reviewer, *, clamp_time=False):
         event_input = {
             **event.model_dump(mode="json"),
             "notice_snapshot": incoming.model_dump(mode="json") if incoming else None,
@@ -176,6 +190,9 @@ class Workflow:
                 if state and state["event_time"]
                 else None
             )
+            if clamp_time and previous_time:
+                event = event.model_copy(update={"at": max(event.at, previous_time)})
+                event_input["at"] = event.model_dump(mode="json")["at"]
             if previous_time and event.at < previous_time:
                 raise ValueError("이벤트 시각이 마지막으로 처리한 시각보다 이전입니다.")
 
@@ -245,7 +262,7 @@ class Workflow:
             return report
 
     def want_to_apply(
-        self, event_id, output_dir: Path | None = None, notice_id: str | None = None
+        self, event_id, output_dir: Path | None = None, notice_id: str | None = None, *, prepare=None
     ):
         with transaction(self.path) as db:
             saved = db.execute(
@@ -286,7 +303,7 @@ class Workflow:
                 (event_id, target),
             ).fetchone()
             if previous:
-                return draft_with_artifacts(db, previous, output_dir)
+                return draft_with_artifacts(db, previous, output_dir, prepare=prepare)
             stored = db.execute(
                 "SELECT latest_event FROM notices WHERE notice_id = ?", (target,)
             ).fetchone()
@@ -306,7 +323,7 @@ class Workflow:
                 "INSERT INTO drafts (id, event_id, notice_id, status, application) VALUES (?, ?, ?, 'awaiting_approval', ?)",
                 (draft_id, event_id, target, encode(result["application"])),
             )
-            return draft_with_artifacts(db, get_draft(db, draft_id), output_dir)
+            return draft_with_artifacts(db, get_draft(db, draft_id), output_dir, prepare=prepare)
 
     def reject(self, draft_id, reason):
         if len(reason) > 1000:
@@ -323,10 +340,57 @@ class Workflow:
             )
             return public_draft(get_draft(db, draft_id))
 
-    def approve(self, draft_id):
+    def saved_notices(self) -> list[Notice]:
+        with transaction(self.path) as db:
+            return [
+                Notice.model_validate_json(row["notice"])
+                for row in db.execute("SELECT notice FROM notices ORDER BY rowid")
+            ]
+
+    def approval_summary(self, draft_id) -> dict:
         with transaction(self.path) as db:
             draft = get_draft(db, draft_id)
             app = json.loads(draft["application"])
+            state = db.execute("SELECT event_time FROM state WHERE singleton = 1").fetchone()
+            current = db.execute(
+                "SELECT latest_event FROM notices WHERE notice_id = ?", (draft["notice_id"],)
+            ).fetchone()
+            if not state or not state["event_time"]:
+                raise ValueError("최신 신청서를 확인하고 다시 승인하세요.")
+            at = datetime.fromisoformat(state["event_time"])
+            opens = datetime.fromisoformat(app["opens_at"])
+            closes = datetime.fromisoformat(app["closes_at"])
+            window = "before_open" if at < opens else "closed" if at > closes else "open"
+            finalized = db.execute(
+                f"SELECT 1 FROM drafts WHERE notice_id = ? AND id != ? AND {FINALIZED}",
+                (draft["notice_id"], draft_id),
+            ).fetchone()
+            return {
+                "draft_id": draft_id,
+                "event_id": draft["event_id"],
+                "application_digest": sha256(draft["application"].encode()).hexdigest(),
+                "notice_id": draft["notice_id"],
+                "notice_version": app["notice_version"],
+                "complex_name": app["complex_name"],
+                "housing_type": app["code"],
+                "deposit_won": app["deposit_won"],
+                "rent_won": app["rent_won"],
+                "application_window": window,
+                "can_approve": draft["status"] == "submission_pending" or (
+                    draft["status"] == "awaiting_approval" and window == "open"
+                    and current is not None and current["latest_event"] == draft["event_id"]
+                    and not finalized
+                ),
+            }
+
+    def approve(self, draft_id, *, expected: tuple[str, str] | None = None):
+        with transaction(self.path) as db:
+            draft = get_draft(db, draft_id)
+            app = json.loads(draft["application"])
+            if expected is not None and expected != (
+                draft["event_id"], sha256(draft["application"].encode()).hexdigest(),
+            ):
+                raise ValueError("신청서가 변경되었습니다. 승인 요약을 다시 확인하세요.")
             if draft["status"] == "submitted":
                 return public_draft(draft)
             if draft["status"] == "awaiting_approval":
@@ -992,7 +1056,7 @@ def get_draft(db, draft_id):
     return draft
 
 
-def draft_with_artifacts(db, row, output_dir):
+def draft_with_artifacts(db, row, output_dir, *, prepare=None):
     """Public draft plus artifacts derived from the proposing event's stored result."""
     draft = public_draft(row)
     saved = db.execute(
@@ -1016,6 +1080,8 @@ def draft_with_artifacts(db, row, output_dir):
         draft.update(
             write_artifacts(Path(output_dir), draft["application"], artifacts, stamp)
         )
+    if prepare is not None:
+        return prepare(draft, result.get("event_time"))
     return draft
 
 

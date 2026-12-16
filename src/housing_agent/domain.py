@@ -1,4 +1,5 @@
 import re
+from bisect import bisect_left
 from datetime import date, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -358,6 +359,79 @@ class NoticeFacts(BaseModel):
 
 def won(value: str) -> int:
     return int(value.replace(",", ""))
+
+
+
+def conversion_bounds(terms: ConversionTerms, option: HousingType) -> tuple[int, int]:
+    max_cut = option.rent_won * terms.max_rent_cut_pct // 100
+    up = ((max_cut + 1) * 12000 - 1) // (terms.unit_won * terms.increase_permille)
+    down = option.deposit_won * terms.max_deposit_cut_pct // 100 // terms.unit_won
+    return -down, up
+
+
+def conversion_amounts(terms: ConversionTerms, option: HousingType, step: int) -> dict:
+    # The notice gives no rounding rule. Floor the absolute rent adjustment to won.
+    delta = step * terms.unit_won
+    if delta >= 0:
+        rent_delta = -(delta * terms.increase_permille // 12000)
+    else:
+        rent_delta = -delta * terms.decrease_permille // 12000
+    return {
+        "deposit_won": option.deposit_won + delta,
+        "rent_won": option.rent_won + rent_delta,
+        "deposit_delta_won": delta,
+        "rent_delta_won": rent_delta,
+    }
+
+
+def quote_conversion(
+    facts: NoticeFacts,
+    option: HousingType,
+    profile: Profile,
+    *,
+    target_deposit_won: int | None = None,
+    target_rent_won: int | None = None,
+) -> dict:
+    if (target_deposit_won is None) == (target_rent_won is None):
+        raise ValueError("목표 보증금과 목표 월세 중 하나를 입력하세요.")
+    target = target_deposit_won if target_deposit_won is not None else target_rent_won
+    if type(target) is not int or target < 0:
+        raise ValueError("목표 금액은 0원 이상 정수여야 합니다.")
+    terms = facts.conversion
+    student = profile.monthly_income_won == 0
+    tier = facts.student_options if student else facts.options
+    option = next((item for item in tier if item.code == option.code), None)
+    if terms is None or option is None:
+        return {"available": False, "evidence_pages": []}
+    low, high = conversion_bounds(terms, option)
+
+    def amounts(step):
+        return conversion_amounts(terms, option, step)
+
+    lower, upper = amounts(low), amounts(high)
+    if target_deposit_won is not None:
+        step = (target - option.deposit_won) // terms.unit_won
+        clamped = not lower["deposit_won"] <= target <= upper["deposit_won"]
+    else:
+        step = low + bisect_left(
+            range(low, high + 1), -target, key=lambda i: -amounts(i)["rent_won"]
+        )
+        clamped = not upper["rent_won"] <= target <= lower["rent_won"]
+    step = max(low, min(high, step))
+    return {
+        "available": True,
+        "housing_type": option.code,
+        "unit_won": terms.unit_won,
+        "target_deposit_won": target_deposit_won,
+        "target_rent_won": target_rent_won,
+        "step": step,
+        "clamped": clamped,
+        "bounds": {"min_step": low, "max_step": high, "minimum_deposit": lower, "maximum_deposit": upper},
+        **amounts(step),
+        "evidence_pages": facts.evidence_pages_for(
+            "student_rent" if student else "base_rent", "conversion"
+        ),
+    }
 
 
 def matching_options(facts: NoticeFacts, profile: Profile) -> list[HousingType]:

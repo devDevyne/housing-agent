@@ -1,4 +1,5 @@
 import inspect
+from itertools import product
 import os
 import re
 import unicodedata
@@ -7,6 +8,7 @@ from datetime import datetime
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP
 from time import perf_counter
 from typing import Literal
+from urllib.parse import unquote, unquote_plus, urlsplit
 
 from pydantic import BaseModel, Field
 
@@ -471,6 +473,186 @@ def sanitize_reason(
         masked = cut.rstrip() + "…"
         reasons.append("truncated")
     return masked, reasons
+
+
+ALLOWED_NOTICE_HOSTS = ("lh.or.kr", "myhome.go.kr")
+
+
+def _decode_url_variants(text: str) -> list[str]:
+    variants = []
+    for decoder in (unquote, unquote_plus):
+        cur = text
+        for _ in range(3):
+            nxt = decoder(cur)
+            if nxt == cur:
+                break
+            cur = nxt
+        if any(unicodedata.category(ch) == "Cc" for ch in cur):
+            return []
+        norm = _UNICODE_DASHES.sub("-", strip_unsafe_chars(cur))
+        variants.append(norm)
+    return variants
+
+
+def is_allowed_notice_url(
+    url: str,
+    profile: Profile | None = None,
+    *,
+    pii_patterns: list[re.Pattern] | None = None,
+) -> bool:
+    if not isinstance(url, str) or not url:
+        return False
+    if not re.fullmatch(
+        r"https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:[/?#][A-Za-z0-9_.~:/?&=%+#-]*)?",
+        url,
+    ):
+        return False
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or parsed.username or parsed.password or not host:
+        return False
+    if not any(host == suffix or host.endswith(f".{suffix}") for suffix in ALLOWED_NOTICE_HOSTS):
+        return False
+    for index, segment in enumerate((parsed.path, parsed.query, parsed.fragment)):
+        if not segment:
+            continue
+        variants = _decode_url_variants(segment)
+        if not variants:
+            return False
+        for variant in variants:
+            if "://" in variant or "//" in variant or re.search(r"%[0-9a-f]{2}", variant, re.I):
+                return False
+            check = variant.translate(_CONFUSABLES)
+            if any(rx.search(check) for rx in (*_BLOCKS.values(), *_SPACELESS_BLOCKS.values())):
+                return False
+            if index > 0 and _BARE_URL.search(_STANDALONE_EMAIL.sub(" ", check)):
+                return False
+    if pii_patterns is None:
+        pii_patterns = [*_GENERAL_PII, *(_pii_patterns(profile) if profile is not None else [])]
+    variants = _decode_url_variants(url)
+    if not variants:
+        return False
+    for variant in variants:
+        translated = variant.translate(_CONFUSABLES)
+        for cand in dict.fromkeys((variant, translated, re.sub(r"\s+", "", translated))):
+            for rx in pii_patterns:
+                if rx is _EMAIL_PII_RE and "@" not in cand:
+                    continue
+                if rx.search(cand):
+                    return False
+    return True
+
+
+ASSISTANT_BLOCKED_TEXT = "안전하게 표시할 수 없는 내용입니다."
+
+
+def normalize_multiline_text(raw: str) -> str:
+    return "\n".join(
+        re.sub(
+            r" {2,}",
+            " ",
+            _UNICODE_DASHES.sub("-", strip_unsafe_chars(re.sub(r"\s", " ", line))),
+        ).strip()
+        for line in raw.splitlines()
+    ).strip()
+
+
+_SHADOW_JOIN = re.compile(
+    r"(?<=[가-힣])\s*\n+\s*(?=[가-힣])"
+    r"|(?<=[0-9,-])\s*\n+\s*(?=[0-9,억만천원-])"
+    r"|(?<=(?:[^\W가-힣ㄱ-ㅎㅏ-ㅣ]|_)\.)\s*\n+\s*(?=[^\W가-힣ㄱ-ㅎㅏ-ㅣ]|[:/.?&=%+#_-])"
+    r"|(?<=[^\W가-힣ㄱ-ㅎㅏ-ㅣ]|[@+/:_-])\s*\n+\s*(?=[^\W가-힣ㄱ-ㅎㅏ-ㅣ]|[@+./:_-])"
+)
+
+
+def _fixed_join(value: str) -> str:
+    joined = value
+    while (nxt := _SHADOW_JOIN.sub("", joined)) != joined:
+        joined = nxt
+    return joined
+
+
+_SPACELESS_BLOCKS = {
+    "prompt_injection": re.compile(
+        r"(?:ignore|override|bypass|forget)(?:[a-z]{0,20})?(?:instructions?|prompts?|rules?)"
+        r"|disregard|systemprompt|developer(?:message|prompt)|jailbreak",
+        re.I,
+    ),
+    "external_url": re.compile(r"housing-agent(?:approve|reject|replay)", re.I),
+}
+
+
+def _multiline_shadows(value: str) -> tuple[str, ...]:
+    if "\n" not in value:
+        return (value,)
+    lines = [line for line in value.splitlines() if line]
+    if len(lines) < 2:
+        return tuple(dict.fromkeys((value, re.sub(r"\s+", " ", value))))
+    candidates = [" ".join(lines), _fixed_join(value)]
+    joinable = [bool(_SHADOW_JOIN.search(f"{lines[i]}\n{lines[i + 1]}")) for i in range(len(lines) - 1)]
+    for i in range(len(lines)):
+        for k in (2, 3, 4):
+            if i + k > len(lines):
+                continue
+            gap_opts = [("", " ") if joinable[i + g] else (" ",) for g in range(k - 1)]
+            for seps in product(*gap_opts):
+                if "" not in seps:
+                    continue
+                candidates.append("".join(lines[i + g] + seps[g] for g in range(k - 1)) + lines[i + k - 1])
+        # Local joins preserve the boundary before a value split across lines.
+        for end in range(i + 3, min(i + 16, len(lines)) + 1):
+            if any(joinable[i : end - 1]):
+                candidates.append(_fixed_join("\n".join(lines[i:end])))
+    return tuple(dict.fromkeys(candidates))
+
+
+def sanitize_assistant_text(
+    raw: str, profile: Profile, *, notice_urls: tuple[str, ...] = (), approve_id: str | None = None,
+) -> tuple[str, list[str]]:
+    """Filter multiline assistant text, allowing only caller-verified links and hints."""
+    text = normalize_multiline_text(raw)
+    pii_patterns = [*_GENERAL_PII, *_pii_patterns(profile)]
+    allowed = {url for url in notice_urls if is_allowed_notice_url(url, pii_patterns=pii_patterns)}
+    if approve_id and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", approve_id):
+        allowed.add(f"housing-agent approve {approve_id}")
+    pieces = [text]
+    if allowed:
+        alternatives = "|".join(map(re.escape, sorted(allowed, key=len, reverse=True)))
+        pieces = re.split(rf"(?<!\S)({alternatives})(?!\S)", text)
+    untrusted_raw = " ".join(pieces[::2])
+    reasons = []
+    for shadow in _multiline_shadows(untrusted_raw.translate(_CONFUSABLES)):
+        bare_url = _BARE_URL.search(_STANDALONE_EMAIL.sub(" ", shadow))
+        for tag, rx in _BLOCKS.items():
+            if (rx.search(shadow) or (tag == "external_url" and bare_url)) and tag not in reasons:
+                reasons.append(tag)
+        for tag, rx in _SPACELESS_BLOCKS.items():
+            if rx.search(shadow) and tag not in reasons:
+                reasons.append(tag)
+    if reasons:
+        return ASSISTANT_BLOCKED_TEXT, reasons
+    for index in range(0, len(pieces), 2):
+        masked = pieces[index]
+        for rx in pii_patterns:
+            if rx is _EMAIL_PII_RE and "@" not in masked:
+                continue
+            masked = rx.sub(MASK, masked)
+        if masked != pieces[index] and "pii_masked" not in reasons:
+            reasons.append("pii_masked")
+        pieces[index] = masked
+    untrusted_after = " ".join(pieces[::2])
+    for shadow in dict.fromkeys((
+        *_multiline_shadows(untrusted_after),
+        *_multiline_shadows(untrusted_after.translate(_CONFUSABLES)),
+    )):
+        for rx in pii_patterns:
+            if rx is _EMAIL_PII_RE and "@" not in shadow:
+                continue
+            if rx.search(shadow):
+                if "pii_masked" not in reasons:
+                    reasons.append("pii_masked")
+                return ASSISTANT_BLOCKED_TEXT, reasons
+    return "".join(pieces), reasons
 
 
 def sanitize_rejection_history(history, profile: Profile) -> list[dict]:
