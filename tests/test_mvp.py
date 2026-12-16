@@ -3303,6 +3303,8 @@ def test_ask_chat_approval_bound_to_one_turn(tmp_path, submission_server, monkey
         ("거절 사유가 뭐야?", "clarify"),
         ("거절 사유는 뭐야?", "clarify"),
         ("거절 사유는 뭔가요", "clarify"),
+        ("거절 사유는 필수인가요", "clarify"),
+        ("거절 사유 필수인가요", "clarify"),
         ("거절하지 마 사유 월세", "cancel"),
         (f"{uuid.uuid4()}를 거절 사유 월세", "clarify"),
         ("bad-id를 거절 사유 월세", "clarify"),

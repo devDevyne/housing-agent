@@ -47,7 +47,7 @@ CONFIRM = re.compile(
 )
 CANCEL = re.compile(r"취소|중단|하지\s*마|하지\s*말|하지\s*않|\b(?:cancel|never mind|do not|don't)\b", re.I)
 QUESTION = re.compile(
-    r"[?]|하면|한다면|해도|바꿔도|까(?:요)?[.!]?$|가능한지|가능(?:해|할)"
+    r"[?]|하면|한다면|해도|바꿔도|(?:까(?:요)?|나요|인가요)[.!]?$|가능한지|가능(?:해|할)"
     r"|알려\s*줘|뭐야|뭐예요|뭔가요|뭔지|무엇|어떻게|왜"
 )
 APPLY_COMMAND = (
@@ -429,7 +429,7 @@ class Assistant:
             draft_id = draft["draft_id"]
             if re.search(r"거절|reject", query, re.I):
                 reason = re.search(
-                    r"(?:(?:사유|이유)(?:(?:은|는)\s+|\s*:\s*|\s+)|--reason(?:\s*=|\s+))(.+)",
+                    r"(?:(?:사유|이유)(?:\s*:\s*|\s+)|--reason(?:\s*=|\s+))(.+)",
                     safe_query, re.I,
                 )
                 command = _without_target(safe_query[:reason.start()], draft_id, "신청서") if reason else ""
