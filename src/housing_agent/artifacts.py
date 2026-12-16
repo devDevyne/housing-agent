@@ -6,17 +6,12 @@ Only notice facts, budget limits, priority and the zero-income flag feed these; 
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from housing_agent.domain import KST, HousingType, NoticeFacts, Profile
+from housing_agent.domain import (
+    KST, HousingType, NoticeFacts, Profile, conversion_amounts, conversion_bounds,
+)
 
 ROUNDING = "월세 환산액은 원 미만 절사(보증금 변동액 x 연 이율 / 12)"
 CONVERSION_NOTE = "실제 계약 전환이율·금액은 계약 시점의 LH 공고를 따릅니다. 참고용 모의 계산입니다."
-
-
-def _rent_change(terms, delta: int) -> int:
-    # shortcut: floor to whole won; the notice states no rounding rule, pin it here.
-    if delta >= 0:
-        return -(delta * terms.increase_permille // 12000)
-    return -delta * terms.decrease_permille // 12000
 
 
 def build_conversion(facts: NoticeFacts, option: HousingType, profile: Profile):
@@ -24,24 +19,12 @@ def build_conversion(facts: NoticeFacts, option: HousingType, profile: Profile):
     if terms is None:
         return {"available": False, "scenarios": [], "evidence_pages": []}
     unit = terms.unit_won
-    max_cut = option.rent_won * terms.max_rent_cut_pct // 100
-    up = 0
-    while -_rent_change(terms, (up + 1) * unit) <= max_cut:
-        up += 1
-    down = option.deposit_won * terms.max_deposit_cut_pct // 100 // unit
+    low, up = conversion_bounds(terms, option)
 
     def scenario(name, step):
-        delta = step * unit
-        rent_delta = _rent_change(terms, delta)
-        return {
-            "name": name,
-            "deposit_won": option.deposit_won + delta,
-            "rent_won": option.rent_won + rent_delta,
-            "deposit_delta_won": delta,
-            "rent_delta_won": rent_delta,
-        }
+        return {"name": name, **conversion_amounts(terms, option, step)}
 
-    steps = [scenario("candidate", step) for step in range(-down, up + 1)]
+    steps = [scenario("candidate", step) for step in range(low, up + 1)]
     fits = [
         item
         for item in steps
@@ -61,7 +44,7 @@ def build_conversion(facts: NoticeFacts, option: HousingType, profile: Profile):
     scenarios = [
         scenario("base", 0),
         scenario("max_deposit_increase", up),
-        scenario("max_deposit_decrease", -down),
+        scenario("max_deposit_decrease", low),
         *([dict(best, name="budget_recommended")] if best else []),
     ]
     rent_role = (
@@ -287,11 +270,14 @@ def render_ics(application: dict, artifacts: dict, stamp: datetime) -> bytes:
 
 
 def write_artifacts(
-    output_dir: Path, application: dict, artifacts: dict, stamp: datetime
+    output_dir: Path, application: dict, artifacts: dict, stamp: datetime, *, briefing_text: str | None = None
 ) -> dict:
     """Write briefing.md and schedule.ics; rewriting identical content is idempotent."""
     output_dir.mkdir(parents=True, exist_ok=True)
     briefing, ics = output_dir / "briefing.md", output_dir / "schedule.ics"
-    briefing.write_text(render_briefing(application, artifacts), encoding="utf-8")
+    briefing.write_text(
+        render_briefing(application, artifacts) if briefing_text is None else briefing_text,
+        encoding="utf-8",
+    )
     ics.write_bytes(render_ics(application, artifacts, stamp))
     return {"briefing_path": str(briefing), "ics_path": str(ics)}
