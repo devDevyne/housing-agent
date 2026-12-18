@@ -95,6 +95,25 @@ LANGSMITH_PROJECT=housing-agent
   ```
 - **중복 알림 억제 및 범위**: 상태 DB(`--db`)에 저장된 최신 프로필(`preferred_region`·`preferred_regions` 복수 지역 포함)을 우선 사용하며, 이미 확인한 공고는 `seen_notices` 테이블에 기록해 동일 공고 재알림을 막습니다(`정정공고`/`일정 변경`/`접수 개시(opened)` 시 다시 알림). API 목록은 단지별 최소 보증금·월세 기준 1차 탐색 결과이며, 세부 주택형·자격 검토는 공식 공고 URL 확인 후 `replay` 워크플로로 진행합니다.
 
+### 메신저 알림과 주기 조회
+
+셸 환경 또는 저장소의 `.env`에 사용할 채널만 설정합니다. 셸 값이 우선합니다.
+
+- Slack은 `HOUSING_AGENT_SLACK_WEBHOOK_URL`에 `https://hooks.slack.com/services/...`을 입력합니다.
+- Discord는 `HOUSING_AGENT_DISCORD_WEBHOOK_URL`에 `https://discord.com/api/webhooks/...` 또는 `https://discordapp.com/api/webhooks/...`을 입력합니다.
+- Telegram은 `HOUSING_AGENT_TELEGRAM_BOT_TOKEN`과 `HOUSING_AGENT_TELEGRAM_CHAT_ID`를 설정합니다. `HOUSING_AGENT_TELEGRAM_API_BASE_URL` 기본값은 `https://api.telegram.org`입니다.
+
+```sh
+uv run housing-agent notify-test --channel all --dry-run
+uv run housing-agent fetch-notices --offline --as-of 2026-12-12 --notify slack,discord --dry-run
+uv run housing-agent watch --db tmp/live.sqlite --interval-seconds 3600 --notify all
+uv run housing-agent watch --db tmp/live.sqlite --once --notify telegram
+```
+
+`--offline`은 공고 조회만 스냅샷으로 바꿉니다. **발송과 중복 기록을 모두 막으려면 `--dry-run`을 지정하세요.** `notify-test`에서 이 옵션을 빼면 테스트 메시지가 전송됩니다. `--notify`를 생략한 조회는 콘솔에만 출력하고 중복 기록을 저장합니다. `--notify all`은 설정된 채널을 모두 사용합니다.
+
+`watch`는 기본 한 시간 간격으로 실행합니다. cron 또는 launchd에서는 작업 디렉터리를 프로젝트 루트로 지정하고 마지막 예시처럼 `--once`와 같은 DB 경로를 사용하세요. 한 채널이라도 실패하면 단발 실행은 종료 코드 1과 채널별 결과를 반환합니다. 한 곳이라도 성공하면 해당 공고는 모든 채널에서 확인 처리되며, 전부 실패하면 다음 조회에서 재시도합니다.
+
 ## 실행 사례
 
 7개 예제 이벤트(`01`~`07`)로 핵심 판단·승인·거절·마감 흐름을 재현하고 `export-traces`로 제출용 JSON·Markdown 아티팩트를 생성할 수 있습니다.

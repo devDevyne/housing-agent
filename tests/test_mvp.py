@@ -832,6 +832,13 @@ def test_fetch_notices_realerts_when_before_open_becomes_open_and_migrates_legac
             ),
         )
 
+    preview = fetch_and_match_notices(
+        legacy_db, EXAMPLES / "profile.json", as_of=date(2026, 12, 12), offline=True, dry_run=True
+    )
+    assert preview["new_alert_count"] == 0
+    with closing(sqlite3.connect(legacy_db)) as db:
+        assert "schedule_status" not in {row[1] for row in db.execute("PRAGMA table_info(seen_notices)")}
+
     backfill = fetch_and_match_notices(
         legacy_db,
         EXAMPLES / "profile.json",
@@ -3624,3 +3631,299 @@ def test_chat_approval_before_window_and_new_chat_cannot_confirm(tmp_path, submi
     fresh_chat = Assistant(agent, EXAMPLES / "profile.json", offline=True)
     assert "receipt" not in fresh_chat.respond("승인 확인", chat=True)
     assert agent.status()["drafts"][0]["status"] == "awaiting_approval"
+
+
+@pytest.fixture
+def messenger(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cli, "load_dotenv", lambda *args, **kwargs: None)
+    requests = []
+    statuses = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append((self.path, data, self.headers.get("User-Agent")))
+            response = statuses.get(self.path, 200)
+            self.send_response(200 if isinstance(response, bytes) else response)
+            self.send_header("Location", "/redirected")
+            self.end_headers()
+            self.wfile.write(response if isinstance(response, bytes) else b'{"ok":true}')
+
+        do_GET = do_POST
+
+    db = tmp_path / "notify.sqlite"
+
+    def run(*args, code=0):
+        monkeypatch.setattr(sys, "argv", ["housing-agent", *args, "--db", str(db)])
+        assert cli.main() == code
+        output = capsys.readouterr()
+        assert "secret" not in output.out + output.err
+        return json.loads(output.out)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        base = f"http://127.0.0.1:{server.server_port}"
+        monkeypatch.setenv("HOUSING_AGENT_SLACK_WEBHOOK_URL", base + "/secret-slack")
+        monkeypatch.setenv("HOUSING_AGENT_DISCORD_WEBHOOK_URL", base + "/secret-discord")
+        monkeypatch.setenv("HOUSING_AGENT_TELEGRAM_API_BASE_URL", base)
+        monkeypatch.setenv("HOUSING_AGENT_TELEGRAM_BOT_TOKEN", "123:secret")
+        monkeypatch.setenv("HOUSING_AGENT_TELEGRAM_CHAT_ID", "-42")
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield run, requests, statuses, db
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_watch_delivery_and_retry(messenger):
+    run, requests, statuses, db = messenger
+    args = ("--offline", "--as-of", "2026-12-12", "--notify", "all")
+    watch = ("watch", "--once", *args)
+    assert run("fetch-notices", *args, "--dry-run")["new_alert_count"] == 1
+    assert not requests
+    statuses.update({"/secret-slack": 302, "/secret-discord": 500, "/bot123:secret/sendMessage": 403})
+    failed = run(*watch, code=1)
+    assert not any(r["ok"] for r in failed["notifications"].values())
+    assert not db.exists()
+    assert [path for path, _, _ in requests] == list(statuses)
+    assert requests[1][2] == "housing-agent/0.1"
+    del statuses["/secret-discord"]
+    partial = run("fetch-notices", *args, code=1)
+    assert partial["new_alert_count"] == 1
+    assert partial["notifications"]["discord"]["ok"]
+    assert len(requests) == 6
+    text = requests[0][1]["text"]
+    assert text == requests[1][1]["content"].replace("&", "&amp;")
+    assert requests[1][1]["content"] == requests[2][1]["text"]
+    assert requests[2][1]["chat_id"] == "-42"
+    for field in ("[정정]", "부천옥길", "행복주택", "https://apply.lh.or.kr", "housing-agent ask"):
+        assert field in text
+    for field in ("김하나", "2000-04-08", "3100000", "65000000", "40000000"):
+        assert field not in text.replace(",", "")
+    with closing(sqlite3.connect(db)) as conn:
+        before = conn.execute("SELECT * FROM seen_notices").fetchall()
+        assert before
+        assert run(*watch, "--dry-run")["new_alert_count"] == 0
+        assert conn.execute("SELECT * FROM seen_notices").fetchall() == before
+    repeat = run(*watch)
+    assert repeat["new_alert_count"] == 0
+    assert all(item["status"] == "no_alerts" for item in repeat["notifications"].values())
+    assert len(requests) == 6
+
+
+def test_notify_test_and_configuration(messenger, monkeypatch):
+    run, requests, statuses, _ = messenger
+    assert len(run("notify-test", "--dry-run")["notifications"]) == 3
+    assert not requests
+    statuses["/secret-slack"] = 307
+    run("notify-test", "--channel", "slack,telegram", code=1)
+    assert len(requests) == 2
+    assert run("notify-test", "--channel", "discord")["notifications"]["discord"]["ok"]
+    run("notify-test", "--channel", "secret-invalid", code=1)
+    for suffix in ("SLACK_WEBHOOK_URL", "DISCORD_WEBHOOK_URL", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+        monkeypatch.delenv("HOUSING_AGENT_" + suffix)
+    run("notify-test", code=1)
+    run("watch", "--once", "--offline", "--notify", "slack", code=1)
+    run("fetch-notices", "--offline", "--notify", code=1)
+    assert len(requests) == 3
+
+
+def test_messenger_chunking(messenger):
+    from housing_agent.channels import format_alerts, notify
+
+    run, requests, _, _ = messenger
+    item = run("fetch-notices", "--offline", "--as-of", "2026-12-12", "--dry-run")["new_alerts"][0]
+    text = format_alerts([dict(item, alert_type=kind) for kind in ("new", "opened", "updated")])
+    assert all(label in text for label in ("[신규]", "[접수개시]", "[변경]"))
+    assert notify("discord", text, dry_run=False)["discord"]["ok"]
+    assert len(requests) == 1
+    long = text + "🏠" * 2500
+    notify("discord", long, dry_run=False)
+    chunks = [data["content"] for _, data, _ in requests[1:]]
+    assert "".join(chunks) == long
+    assert all(len(chunk.encode("utf-16-le")) <= 4000 for chunk in chunks)
+
+
+@pytest.mark.parametrize("url", [
+    "http://hooks.slack.com/services/secret", "https://hooks.slack.com.evil/services/secret",
+    "https://secret@hooks.slack.com/services/x", "https://hooks.slack.com/other/secret",
+    "https://hooks.slack.com:8443/services/secret", "http://127.0.0.2/secret",
+    "http://localhost/secret\n", " http://localhost/secret", "http://[::1]evil/secret",
+    "https://hooks.slack.com/services/../secret",
+])
+def test_notification_allowlist(monkeypatch, url):
+    from housing_agent.channels import notify
+
+    monkeypatch.setenv("HOUSING_AGENT_SLACK_WEBHOOK_URL", url)
+    assert notify("slack", "test", dry_run=True) == {
+        "slack": {"ok": False, "status": "invalid_endpoint"}
+    }
+
+
+def test_watch_retries_masked_exception(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(cli, "load_dotenv", lambda *args, **kwargs: None)
+    monkeypatch.setattr(sys, "argv", ["housing-agent", "watch", "--offline", "--db", str(tmp_path / "w.sqlite")])
+    attempts = []
+
+    def cycle(args):
+        attempts.append(args.interval_seconds)
+        if len(attempts) == 1:
+            raise RuntimeError("/bot123:secret/sendMessage")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "_notice_cycle", cycle)
+    monkeypatch.setattr(cli.time, "sleep", lambda _: None)
+    assert cli.main() == 130
+    assert attempts == [3600, 3600]
+    err = capsys.readouterr().err
+    assert err and "secret" not in err
+
+
+def test_messenger_remote_hosts_and_transport_errors(monkeypatch):
+    from housing_agent import channels
+
+    monkeypatch.setenv("HOUSING_AGENT_SLACK_WEBHOOK_URL", "https://hooks.slack.com/services/a/b/secret")
+    monkeypatch.setenv("HOUSING_AGENT_TELEGRAM_BOT_TOKEN", "123:secret")
+    monkeypatch.setenv("HOUSING_AGENT_TELEGRAM_CHAT_ID", "-42")
+    monkeypatch.delenv("HOUSING_AGENT_TELEGRAM_API_BASE_URL", raising=False)
+    for host in ("discord.com", "discordapp.com"):
+        monkeypatch.setenv("HOUSING_AGENT_DISCORD_WEBHOOK_URL", f"https://{host}/api/webhooks/1/secret")
+        assert all(r["ok"] for r in channels.notify("all", "test", dry_run=True).values())
+
+    attempted = []
+
+    def fail(channel, parts, path, text, chat_id):
+        attempted.append(channel)
+        raise OSError(path)
+
+    monkeypatch.setattr(channels, "_post", fail)
+    results = channels.notify("all", "test", dry_run=False)
+    assert attempted == ["slack", "discord", "telegram"]
+    assert "secret" not in json.dumps(results)
+    assert all(not r["ok"] for r in results.values())
+    monkeypatch.setenv("HOUSING_AGENT_DISCORD_WEBHOOK_URL", "https://discord.com/services/secret")
+    monkeypatch.setenv("HOUSING_AGENT_TELEGRAM_API_BASE_URL", "https://api.telegram.org.evil")
+    results = channels.notify("discord,telegram", "test", dry_run=True)
+    assert all(r["status"] == "invalid_endpoint" for r in results.values())
+
+
+def test_notification_read_only_and_overlapping_delivery(tmp_path):
+    db = tmp_path / "missing" / "watch.sqlite"
+    kwargs = dict(offline=True, as_of=date(2026, 12, 12))
+    profile = EXAMPLES / "profile.json"
+
+    def failed(alerts):
+        assert len(alerts) == 1
+        return {"discord": {"ok": False}}
+
+    preview = fetch_and_match_notices(db, profile, **kwargs, dry_run=True, deliver=failed)
+    assert not preview["notifications"]["discord"]["ok"]
+    assert not db.parent.exists()
+    fetch_and_match_notices(db, profile, **kwargs, deliver=failed)
+    assert not db.parent.exists()
+
+    db.parent.mkdir()
+    with closing(sqlite3.connect(db)) as conn:
+        fetch_and_match_notices(db, profile, **kwargs, dry_run=True)
+        fetch_and_match_notices(db, profile, **kwargs, deliver=failed)
+        assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='seen_notices'").fetchone()
+
+    def overlap(alerts):
+        with closing(sqlite3.connect(db, timeout=1)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("CREATE TABLE concurrent_writer (id INTEGER)")
+        assert fetch_and_match_notices(db, profile, **kwargs)["new_alerts"] == alerts
+        return {"slack": {"ok": True}}
+
+    fetch_and_match_notices(db, profile, **kwargs, deliver=overlap)
+    with closing(sqlite3.connect(db)) as conn:
+        before = conn.execute("SELECT * FROM seen_notices").fetchall()
+        assert len(before) == 1
+        fetch_and_match_notices(db, profile, offline=True, as_of=date(2026, 12, 21), deliver=failed)
+        assert conn.execute("SELECT * FROM seen_notices").fetchall() == before
+
+
+def test_notification_public_text(tmp_path):
+    from housing_agent.channels import format_alerts
+
+    result = fetch_and_match_notices(
+        tmp_path / "preview.sqlite", EXAMPLES / "profile.json",
+        offline=True, as_of=date(2026, 12, 12), dry_run=True,
+    )
+    item = dict(result["new_alerts"][0], title="가\x00나\n  다\u202e", region="경\u200b기\t도",
+                complex_name="단\r지", supply_type="행복\u2066주택", myhome_url="https://example.org/ok")
+    for invalid in ("http://bad", "javascript:bad", "https://bad x", "https:///x", "https://[", "https://a/\u202e"):
+        text = format_alerts([dict(item, detail_url=invalid)])
+        assert text.startswith("[정정] 가나 다\n경기 도 · 단 지 · 행복주택\n")
+        assert "\nhttps://example.org/ok\n\n" in text
+    assert "example.org" not in format_alerts([dict(item, detail_url="https://first.test")])
+    text = format_alerts([dict(item, detail_url="", myhome_url="http://bad")])
+    assert len(text.splitlines()) == 6 and "\n\n\n" not in text
+
+
+def test_messenger_safe_chunks(messenger):
+    from housing_agent.channels import _chunks, notify
+
+    run, requests, _, _ = messenger
+    assert run("notify-test", "--channel", " Slack ", "--dry-run")["notifications"]["slack"]["ok"]
+    assert len(run("notify-test", "--channel", "ALL", "--dry-run")["notifications"]) == 3
+    url = "https://example.org/notice"
+    assert list(_chunks("a" * 20 + "\n" + url, 30)) == ["a" * 20 + "\n", url]
+    assert list(_chunks("one\n\ntwo\nthree", 10)) == ["one\n\n", "two\nthree"]
+    raw = "<!channel> & <행복주택>🏠" * 300
+    escaped = "&lt;!channel&gt; &amp; &lt;행복주택&gt;🏠" * 300
+    notify("Slack, Telegram", raw, dry_run=False)
+    for path, expected, limit in (("/secret-slack", escaped, 4000), ("/bot123:secret/sendMessage", raw, 4096)):
+        chunks = [data["text"] for endpoint, data, _ in requests if endpoint == path]
+        assert len(chunks) > 1 and "".join(chunks) == expected
+        assert all(len(chunk.encode("utf-16-le")) <= limit * 2 for chunk in chunks)
+
+
+def test_telegram_validation_and_response(messenger, monkeypatch):
+    run, requests, statuses, _ = messenger
+    args = ("notify-test", "--channel", "telegram")
+    for body in (b'{"ok":false}', b'[]', b'not-json'):
+        statuses["/bot123:secret/sendMessage"] = body
+        assert run(*args, code=1)["notifications"]["telegram"]["status"] == "send_failed"
+    statuses.clear()
+    for chat in (" -42 ", "123\n", "   "):
+        monkeypatch.setenv("HOUSING_AGENT_TELEGRAM_CHAT_ID", chat)
+        status = "invalid_endpoint" if chat.strip() else "unconfigured"
+        assert run(*args, code=1)["notifications"]["telegram"]["status"] == status
+    for chat in ("-100123", "@my_channel"):
+        monkeypatch.setenv("HOUSING_AGENT_TELEGRAM_CHAT_ID", chat)
+        run(*args)
+        assert requests[-1][1]["chat_id"] == chat
+    monkeypatch.setenv("HOUSING_AGENT_TELEGRAM_BOT_TOKEN", "bad/token")
+    run(*args, "--dry-run", code=1)
+    monkeypatch.setenv("HOUSING_AGENT_TELEGRAM_BOT_TOKEN", "123:secret")
+    monkeypatch.setenv("HOUSING_AGENT_TELEGRAM_API_BASE_URL", "https://api.telegram.org/other")
+    run(*args, "--dry-run", code=1)
+
+
+def test_messenger_loopback_endpoint():
+    from housing_agent.channels import _endpoint
+
+    base = "http://[::1]:1234"
+    assert _endpoint("slack", base, "")[0].hostname == "::1"
+    for suffix in ("/?query", "/#fragment", "/\\path", "/%2e"):
+        with pytest.raises(ValueError):
+            _endpoint("slack", base + suffix, "")
+
+
+@pytest.mark.parametrize("options", [
+    ["--once", "--interval-seconds", "0"], ["--interval-seconds", "0"],
+    ["--as-of", "invalid"], ["--max-pages", "0"], ["--profile", "missing-profile.json"],
+    ["--fixture", "missing-fixture.json"],
+])
+def test_watch_static_errors(options, tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "load_dotenv", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cli, "_notice_cycle", lambda args: pytest.fail("unexpected cycle"))
+    monkeypatch.setattr(sys, "argv", [
+        "housing-agent", "watch", "--offline", "--db", str(tmp_path / "w.sqlite"), *options,
+    ])
+    assert cli.main() == 1

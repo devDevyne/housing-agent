@@ -119,3 +119,10 @@ OpenRouter의 `nvidia/nemotron-3.5-lightning:free`를 실제 호출해 가상 �
 - 사전 검토는 **미혼·무자녀 1인 청년** 범위에 한정된다. 소득이 있으면 기본 임대조건 표, 월평균소득 0원이면 대학생 계층 임대조건 표가 있을 때만 제안하고 없으면 `clarify`한다. 지역은 희망 지역 선호로 사용하며, 판정은 입력된 프로필과 대상 공고의 비교 결과다.
 - 공고 자료의 바탕은 [LH 공개 PDF](https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421)다. 정정 예제의 변경 일정과 신청자 프로필은 가상이며, 제출 대상으로 연결된 시스템은 루프백의 모의 접수 서버다. 실제 LH 접수와 자격 심사는 LH 공식 절차에 따른다.
 - 실호출 시 모델은 도구로 가상 프로필의 검토 항목을 읽는다. 이 저장소의 실호출·데모에 사용하는 데이터는 가상 신청자 기준이며, API 키는 Git에서 제외된 `.env`로 설정한다.
+
+### 공고 알림 전송 경계
+
+- [channels.py](../src/housing_agent/channels.py)는 Slack·Discord 웹훅(`HOUSING_AGENT_SLACK_WEBHOOK_URL`, `HOUSING_AGENT_DISCORD_WEBHOOK_URL`)과 Telegram 봇(`HOUSING_AGENT_TELEGRAM_BOT_TOKEN`, `HOUSING_AGENT_TELEGRAM_CHAT_ID`, 선택 사항 `HOUSING_AGENT_TELEGRAM_API_BASE_URL`, 기본 `https://api.telegram.org`)으로 단방향 전송한다. 각 서비스의 지정 HTTPS 주소와 테스트용 HTTP 루프백만 허용하고 리디렉션을 거부한다.
+- 신규·정정·접수개시·변경 공고의 공개 정보와 `housing-agent ask` 안내만 묶어서 보낸다. 프로필은 로컬 필터에만 사용한다. 채널 결과에는 상태만 남긴다.
+- `fetch-notices`와 `watch`는 같은 DB의 `seen_notices`를 공유한다. `--dry-run`은 읽기 전용으로 DB나 테이블을 생성하거나 변경하지 않는다. `--notify`는 HTTP 전송 전에 SQLite 연결을 닫고, 한 채널 이상 성공하거나 알림이 없을 때만 짧은 트랜잭션으로 확인 기록을 추가 또는 갱신한다. 조회가 겹치거나 전송 후 저장 전에 중단되면 중복 발송될 수 있다.
+- cron·launchd에서는 프로젝트 루트에서 `uv run housing-agent watch --db tmp/live.sqlite --once --notify all`을 실행한다. 상시 실행은 `--once`를 빼고 기본 3600초마다 조회한다. 오류가 발생하면 다음 주기에 재시도한다.
