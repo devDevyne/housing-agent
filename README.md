@@ -10,6 +10,8 @@ LH 행복주택 청년 공고가 들어오면 공고 원문과 신청자의 조�
 
 [제출 보고서 PDF](docs/submission/housing-agent-submission.pdf) · [Markdown 원본](docs/submission/housing-agent-submission.md) · [데모 영상](docs/submission/demo.mp4) · [실행 기록과 신청 브리핑](docs/traces/)
 
+[자연어 견적·공고 Q&A·2단계 승인·주기적 메신저 알림 실행 기록](docs/traces/assistant-messenger/README.md)
+
 ## 실행하기
 
 Python 3.12와 uv가 필요합니다. 저장소 루트에서 실행합니다.
@@ -119,6 +121,18 @@ uv run housing-agent watch --db tmp/live.sqlite --once --notify telegram
 `--offline`은 공고 조회만 스냅샷으로 바꿉니다. **발송과 중복 기록을 모두 막으려면 `--dry-run`을 지정하세요.** `notify-test`에서 이 옵션을 빼면 테스트 메시지가 전송됩니다. `--notify`를 생략한 조회는 콘솔에만 출력하고 중복 기록을 저장합니다. `--notify all`은 설정된 채널을 모두 사용합니다.
 
 `watch`는 기본 한 시간 간격으로 실행합니다. cron 또는 launchd에서는 작업 디렉터리를 프로젝트 루트로 지정하고 마지막 예시처럼 `--once`와 같은 DB 경로를 사용하세요. 한 채널이라도 실패하면 단발 실행은 종료 코드 1과 채널별 결과를 반환합니다. 한 곳이라도 성공하면 해당 공고는 모든 채널에서 확인 처리되며, 전부 실패하면 다음 조회에서 재시도합니다.
+
+## 자연어 견적과 공고 질문
+
+예제 이벤트를 재생한 DB에서 공고를 기준으로 계산하거나 근거 페이지를 확인합니다.
+
+```sh
+uv run housing-agent ask '보증금 3천만 원으로 낮추면 월세 얼마야?' --offline
+uv run housing-agent ask '제출서류 알려줘' --offline
+uv run housing-agent chat --offline
+```
+
+`chat`에서 “신청할래”로 브리핑을 만들고, “승인해줘”로 신청서와 접수 기간을 확인합니다. 모의 접수는 같은 대화에서 다음 입력으로 “승인 확인”을 보냈을 때 실행됩니다.
 
 ## 실행 사례
 

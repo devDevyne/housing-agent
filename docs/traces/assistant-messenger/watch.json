@@ -1,0 +1,210 @@
+{
+  "dry_run": {
+    "notifications": {
+      "slack": {
+        "ok": true,
+        "status": "dry_run"
+      }
+    },
+    "source": "offline-fixture",
+    "as_of": "2026-12-12",
+    "filters": {
+      "region": "부천시",
+      "regions": [
+        "부천시"
+      ],
+      "supply_type": "행복주택",
+      "max_deposit_won": 40000000,
+      "max_rent_won": 230000
+    },
+    "total_fetched": 5,
+    "matched_count": 1,
+    "new_alert_count": 1,
+    "new_alerts": [
+      {
+        "notice_key": "21656:2",
+        "pblanc_id": "21656",
+        "house_sn": "2",
+        "before_pblanc_id": "21648",
+        "status": "정정공고",
+        "title": "20261207_부천시 행복주택 예비입주자 모집공고",
+        "agency": "LH",
+        "supply_type": "행복주택",
+        "complex_name": "부천옥길",
+        "region": "경기도",
+        "district": "부천시 소사구",
+        "address": "경기도 부천시 소사구 양지로 151",
+        "min_deposit_won": 26856000,
+        "min_rent_won": 111900,
+        "supply_count": 90,
+        "announced_on": "2026-12-07",
+        "opens_on": "2026-12-21",
+        "closes_on": "2026-12-23",
+        "detail_url": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancInfo.do?panId=2015122300021191&ccrCnntSysDsCd=03&uppAisTpCd=06&aisTpCd=10&mi=1026",
+        "myhome_url": "https://www.myhome.go.kr/hws/portal/sch/selectRsdtRcritNtcDetailView.do?pblancId=21656&houseSn=2",
+        "schedule_status": "before_open",
+        "alert_type": "correction"
+      }
+    ],
+    "matched_notices": [
+      {
+        "notice_key": "21656:2",
+        "pblanc_id": "21656",
+        "house_sn": "2",
+        "before_pblanc_id": "21648",
+        "status": "정정공고",
+        "title": "20261207_부천시 행복주택 예비입주자 모집공고",
+        "agency": "LH",
+        "supply_type": "행복주택",
+        "complex_name": "부천옥길",
+        "region": "경기도",
+        "district": "부천시 소사구",
+        "address": "경기도 부천시 소사구 양지로 151",
+        "min_deposit_won": 26856000,
+        "min_rent_won": 111900,
+        "supply_count": 90,
+        "announced_on": "2026-12-07",
+        "opens_on": "2026-12-21",
+        "closes_on": "2026-12-23",
+        "detail_url": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancInfo.do?panId=2015122300021191&ccrCnntSysDsCd=03&uppAisTpCd=06&aisTpCd=10&mi=1026",
+        "myhome_url": "https://www.myhome.go.kr/hws/portal/sch/selectRsdtRcritNtcDetailView.do?pblancId=21656&houseSn=2",
+        "schedule_status": "before_open",
+        "alert_type": "correction"
+      }
+    ],
+    "note": "API 목록은 단지별 최소 보증금·월세 기준 1차 탐색 결과입니다. 세부 주택형·자격 검토는 공식 공고 URL 확인 후 replay 워크플로로 진행하세요."
+  },
+  "watch_cycles": [
+    {
+      "notifications": {
+        "slack": {
+          "ok": true,
+          "status": "sent"
+        }
+      },
+      "source": "offline-fixture",
+      "as_of": "2026-12-12",
+      "filters": {
+        "region": "부천시",
+        "regions": [
+          "부천시"
+        ],
+        "supply_type": "행복주택",
+        "max_deposit_won": 40000000,
+        "max_rent_won": 230000
+      },
+      "total_fetched": 5,
+      "matched_count": 1,
+      "new_alert_count": 1,
+      "new_alerts": [
+        {
+          "notice_key": "21656:2",
+          "pblanc_id": "21656",
+          "house_sn": "2",
+          "before_pblanc_id": "21648",
+          "status": "정정공고",
+          "title": "20261207_부천시 행복주택 예비입주자 모집공고",
+          "agency": "LH",
+          "supply_type": "행복주택",
+          "complex_name": "부천옥길",
+          "region": "경기도",
+          "district": "부천시 소사구",
+          "address": "경기도 부천시 소사구 양지로 151",
+          "min_deposit_won": 26856000,
+          "min_rent_won": 111900,
+          "supply_count": 90,
+          "announced_on": "2026-12-07",
+          "opens_on": "2026-12-21",
+          "closes_on": "2026-12-23",
+          "detail_url": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancInfo.do?panId=2015122300021191&ccrCnntSysDsCd=03&uppAisTpCd=06&aisTpCd=10&mi=1026",
+          "myhome_url": "https://www.myhome.go.kr/hws/portal/sch/selectRsdtRcritNtcDetailView.do?pblancId=21656&houseSn=2",
+          "schedule_status": "before_open",
+          "alert_type": "correction"
+        }
+      ],
+      "matched_notices": [
+        {
+          "notice_key": "21656:2",
+          "pblanc_id": "21656",
+          "house_sn": "2",
+          "before_pblanc_id": "21648",
+          "status": "정정공고",
+          "title": "20261207_부천시 행복주택 예비입주자 모집공고",
+          "agency": "LH",
+          "supply_type": "행복주택",
+          "complex_name": "부천옥길",
+          "region": "경기도",
+          "district": "부천시 소사구",
+          "address": "경기도 부천시 소사구 양지로 151",
+          "min_deposit_won": 26856000,
+          "min_rent_won": 111900,
+          "supply_count": 90,
+          "announced_on": "2026-12-07",
+          "opens_on": "2026-12-21",
+          "closes_on": "2026-12-23",
+          "detail_url": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancInfo.do?panId=2015122300021191&ccrCnntSysDsCd=03&uppAisTpCd=06&aisTpCd=10&mi=1026",
+          "myhome_url": "https://www.myhome.go.kr/hws/portal/sch/selectRsdtRcritNtcDetailView.do?pblancId=21656&houseSn=2",
+          "schedule_status": "before_open",
+          "alert_type": "correction"
+        }
+      ],
+      "note": "API 목록은 단지별 최소 보증금·월세 기준 1차 탐색 결과입니다. 세부 주택형·자격 검토는 공식 공고 URL 확인 후 replay 워크플로로 진행하세요."
+    },
+    {
+      "notifications": {
+        "slack": {
+          "ok": true,
+          "status": "no_alerts"
+        }
+      },
+      "source": "offline-fixture",
+      "as_of": "2026-12-12",
+      "filters": {
+        "region": "부천시",
+        "regions": [
+          "부천시"
+        ],
+        "supply_type": "행복주택",
+        "max_deposit_won": 40000000,
+        "max_rent_won": 230000
+      },
+      "total_fetched": 5,
+      "matched_count": 1,
+      "new_alert_count": 0,
+      "new_alerts": [],
+      "matched_notices": [
+        {
+          "notice_key": "21656:2",
+          "pblanc_id": "21656",
+          "house_sn": "2",
+          "before_pblanc_id": "21648",
+          "status": "정정공고",
+          "title": "20261207_부천시 행복주택 예비입주자 모집공고",
+          "agency": "LH",
+          "supply_type": "행복주택",
+          "complex_name": "부천옥길",
+          "region": "경기도",
+          "district": "부천시 소사구",
+          "address": "경기도 부천시 소사구 양지로 151",
+          "min_deposit_won": 26856000,
+          "min_rent_won": 111900,
+          "supply_count": 90,
+          "announced_on": "2026-12-07",
+          "opens_on": "2026-12-21",
+          "closes_on": "2026-12-23",
+          "detail_url": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancInfo.do?panId=2015122300021191&ccrCnntSysDsCd=03&uppAisTpCd=06&aisTpCd=10&mi=1026",
+          "myhome_url": "https://www.myhome.go.kr/hws/portal/sch/selectRsdtRcritNtcDetailView.do?pblancId=21656&houseSn=2",
+          "schedule_status": "before_open",
+          "alert_type": "seen"
+        }
+      ],
+      "note": "API 목록은 단지별 최소 보증금·월세 기준 1차 탐색 결과입니다. 세부 주택형·자격 검토는 공식 공고 URL 확인 후 replay 워크플로로 진행하세요."
+    }
+  ],
+  "loopback_posts": [
+    {
+      "text": "[정정] 20261207_부천시 행복주택 예비입주자 모집공고\n경기도 · 부천옥길 · 행복주택\n최소 보증금 26,856,000원 / 월세 111,900원\n공고 2026-12-07 · 접수 2026-12-21 ~ 2026-12-23\nhttps://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancInfo.do?panId=2015122300021191&amp;ccrCnntSysDsCd=03&amp;uppAisTpCd=06&amp;aisTpCd=10&amp;mi=1026\n\n추가 확인은 housing-agent ask 명령을 사용하세요.",
+      "mrkdwn": false
+    }
+  ]
+}

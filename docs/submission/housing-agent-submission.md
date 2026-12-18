@@ -10,13 +10,13 @@
 
 | 실행 기록 | 실모델 검토 | 오프라인 테스트 |
 | --- | --- | --- |
-| 10건 | 7회 | 142 passed |
+| 10건 | 7회 | 186 passed |
 
 ### 제출 기준
 
 - **Team Devyne** · 2026-12-11 `487efba` ~ 2026-12-15 `5edc3f5` · PR #9–#22
 - **개발 기여** · 기존 코드 0% · 해커톤 기간 중 프로젝트 코드 100% 신규 구현
-- **품질 확인** · `uv run pytest -q` · CI 통과 · 미해결 이슈 0건
+- **품질 확인** · `uv run pytest -q` · 기준 커밋 `1d23cb7`
 
 [github.com/devDevyne/housing-agent](https://github.com/devDevyne/housing-agent) · [데모 영상](demo.mp4) · [실행 기록](../traces/)
 
@@ -112,7 +112,7 @@ SQLite의 `seen_notices`가 마지막 상태와 일정을 보관합니다. 같�
 
 > 목록의 최소 보증금과 최소 월세는 서로 다른 주택형의 값일 수 있습니다. 상세 검토에서는 같은 주택형의 두 금액을 함께 대조합니다.
 
-사용자가 공식 URL에서 원문을 확인한 뒤 페이지별로 정리한 JSON을 `replay`에 연결합니다. 알림은 CLI를 조회할 때 갱신됩니다.
+사용자가 공식 URL에서 원문을 확인한 뒤 페이지별로 정리한 JSON을 `replay`에 연결합니다. `watch`는 기본 1시간마다 공고를 확인하고 Slack·Discord·Telegram에 신규 알림을 보냅니다. 오프라인 실행에서는 `--notify slack --dry-run`으로 발송 없이 미리보고, 루프백 웹훅으로 주기적 발송과 중복 방지를 확인했습니다.
 
 [공공데이터포털 API](https://www.data.go.kr/data/15108420/openapi.do) · [목록 처리 코드](../../src/housing_agent/notices.py)
 
@@ -132,6 +132,10 @@ SQLite의 `seen_notices`가 마지막 상태와 일정을 보관합니다. 같�
 | 예산 추천 | 27,844,000원 | 229,346원 | -16,000,000원 | +46,666원 |
 
 5쪽 기준으로 100만 원씩 전환하고 증액은 연 6.0%, 감액은 연 3.5%를 적용합니다. 예산 추천안은 1,600만 원 × 3.5% ÷ 12의 원 미만을 버려 매월 46,666원을 더 냅니다. 월세 한도 23만 원까지 654원이 남습니다.
+
+### 자연어 견적과 공고 Q&A
+
+`ask --offline`에 “보증금 3천만 원으로 낮추면 월세 얼마야?”를 입력하면 보증금 29,844,000원과 월세 223,513원을 계산합니다. “제출서류 알려줘”는 공고 16쪽을 인용합니다. [실행 기록](../traces/assistant-messenger/ask.json)
 
 ### 제출서류 체크리스트 발췌 · 16쪽
 
@@ -200,6 +204,8 @@ stateDiagram-v2
     submitted --> submitted: 반복 승인
 ```
 
+`chat --offline`에서는 “승인해줘”로 신청서·공고 버전·접수 기간을 확인하고, 같은 대화의 다음 입력 “승인 확인”으로 모의 접수를 확정합니다. [대화 기록](../traces/assistant-messenger/chat.txt)
+
 ### 정정과 통신 장애에 대응하는 방법
 
 - **정정** · 유효한 신청 내용이 바뀐 공고의 미승인 초안만 무효화합니다. 이전 버전 승인이나 접수기간 밖의 최초 승인은 차단합니다.
@@ -263,7 +269,7 @@ uv sync --locked
 uv run pytest -q
 ```
 
-기준 커밋에서 142건이 통과했습니다. 스크립트 응답으로 Deep Agents의 도구 실행을 확인하고 로컬 HTTP 서버로 응답 유실과 재시도, 오래된 승인 차단을 검증합니다.
+기준 커밋에서 186건이 통과했습니다. 스크립트 응답으로 Deep Agents의 도구 실행을 확인하고 로컬 HTTP 서버로 응답 유실과 재시도, 오래된 승인 차단을 검증합니다.
 
 ### 02　키 없이 제안과 모의 접수 확인
 
@@ -295,20 +301,20 @@ uv run housing-agent --db .openrouter.sqlite trace budget-increased
 uv run housing-agent --db .openrouter.sqlite export-traces --out tmp/traces
 ```
 
-[전체 재현 절차와 실공고 API 설정](../../README.md) · [7개 이벤트 검증 시나리오](../mvp.md)
+[자연어 CLI와 메신저 실행 기록](../traces/assistant-messenger/README.md) · [전체 재현 절차와 실공고 API 설정](../../README.md) · [7개 이벤트 검증 시나리오](../mvp.md)
 
 ---
 
 ## 직접 만든 범위와 아직 남은 한계
 
-Team Devyne는 2026년 12월 11일 첫 커밋 `487efba`부터 15일 기준 커밋 `5edc3f5`까지 프로젝트 코드를 전부 새로 작성했습니다. 이전 프로젝트에서 가져온 코드는 없습니다.
+Team Devyne는 2026년 12월 11일 첫 커밋 `487efba`부터 15일 최초 제출 범위 `5edc3f5`까지 프로젝트 코드를 새로 작성했습니다. 이 개정판은 #24 자연어 CLI와 #25 메신저 알림을 포함한 19일 검증 기준 `1d23cb7`을 반영합니다. 이전 프로젝트에서 가져온 코드는 없습니다.
 
 ### 신규 구현과 외부 자료
 
 | 구분 | 범위 |
 | --- | --- |
-| 신규 구현 100% | `src/housing_agent/*.py` 8개 파일 3,141줄(`wc -l` 기준)에 공고 수집·검토·산출물·승인·모의 서버·CLI 구현 |
-| 신규 테스트 | `tests/test_mvp.py` 3,120줄(`wc -l` 기준) · 도구 실행, 예산, 정정, 승인, 입력 보호 등 |
+| 신규 구현 100% | `src/housing_agent/*.py` 10개 파일 4,293줄(`wc -l` 기준)에 공고 수집·검토·산출물·승인·모의 서버·CLI 구현 |
+| 신규 테스트 | `tests/test_mvp.py` 3,929줄(`wc -l` 기준) · 도구 실행, 예산, 정정, 승인, 입력 보호 등 |
 | 공개 소프트웨어 | Python, uv, SQLite, Pydantic v2, pytest, deepagents, LangChain, langchain-openai, langchain-openrouter |
 | 외부 자료와 서비스 | 마이홈포털 HWSPR02, LH 부천시 공고 PDF 발췌문, OpenRouter 모델 호출. OpenAI와 LangSmith는 선택 연동 |
 
@@ -324,4 +330,4 @@ Team Devyne는 2026년 12월 11일 첫 커밋 `487efba`부터 15일 기준 커�
 2. **접수 경계** · 본인 인증·전자서명·CAPTCHA가 필요한 LH 실접수는 공식 URL로 안내합니다. 로컬 모의 접수만 지원하며 공식 절차 확인 후 연동 가능성을 검토합니다.
 3. **공급 유형** · 미혼·무자녀 1인 청년 일반공급만 다룹니다. 다른 계층은 별도 자격표와 회귀 사례를 확보한 뒤 확대할 계획입니다.
 
-[LH 공개 원문](https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421) · [기준 커밋](https://github.com/devDevyne/housing-agent/commit/5edc3f5) · [가상 입력과 검토 결과](../traces/standard-7/traces.json)
+[LH 공개 원문](https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791861) · [검증 기준 커밋](https://github.com/devDevyne/housing-agent/commit/1d23cb7) · [가상 입력과 검토 결과](../traces/standard-7/traces.json)
