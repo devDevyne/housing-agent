@@ -3,14 +3,16 @@ import json
 import os
 import sqlite3
 import sys
+import time
 from datetime import date
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 from housing_agent.assistant import Assistant
+from housing_agent.channels import format_alerts, notify
 from housing_agent.mock_server import serve
-from housing_agent.notices import fetch_and_match_notices
+from housing_agent.notices import fetch_and_match_notices, load_effective_profile
 from housing_agent.review import DeepAgentsReviewer, ReplayReviewer
 from housing_agent.workflow import Workflow, format_history_text, format_status_text
 
@@ -69,10 +71,10 @@ def parser():
         default=None,
         help="traces.json과 traces.md를 저장할 디렉터리 (미지정 시 JSON 출력)",
     )
-    fetch_cmd = commands.add_parser(
-        "fetch-notices",
-        help="공공데이터포털(HWSPR02) 모집공고 목록을 조회해 조건에 맞는 신규 공고 알림",
-    )
+    fetch_cmd = argparse.ArgumentParser(add_help=False)
+    fetch_cmd.add_argument("--notify", nargs="?", const="all", metavar="CHANNELS")
+    fetch_cmd.add_argument("--dry-run", action="store_true")
+    fetch_cmd.add_argument("--db", type=Path, default=argparse.SUPPRESS)
     fetch_cmd.add_argument(
         "--profile", type=Path, default=Path("examples/profile.json")
     )
@@ -105,6 +107,14 @@ def parser():
         action="store_true",
         help="API 키 없이 examples/api/myhome_notices.json 스냅샷으로 조회",
     )
+    commands.add_parser("fetch-notices", parents=[fetch_cmd], help="조건에 맞는 공고 조회 및 알림")
+    watch = commands.add_parser("watch", parents=[fetch_cmd], help="주기적으로 공고 조회")
+    watch.add_argument("--interval-seconds", type=int, default=3600)
+    watch.add_argument("--once", action="store_true")
+    test = commands.add_parser("notify-test", help="메신저 설정 및 발송 확인")
+    test.add_argument("--channel", default="all")
+    test.add_argument("--dry-run", action="store_true")
+    test.add_argument("--db", type=Path, default=argparse.SUPPRESS)
     for mode in ("ask", "chat"):
         command = commands.add_parser(mode, help="저장된 공고와 신청 상태를 자연어로 확인")
         command.add_argument("--profile", type=Path, default=Path("examples/profile.json"))
@@ -121,11 +131,60 @@ def parser():
     return root
 
 
+def _notice_cycle(args):
+    if args.command == "notify-test":
+        results = notify(args.channel, "housing-agent 알림 테스트", dry_run=args.dry_run)
+        result = {"notifications": results}
+    else:
+        def deliver(alerts):
+            return notify(args.notify, format_alerts(alerts), dry_run=args.dry_run)
+
+        result = fetch_and_match_notices(
+            args.db,
+            args.profile,
+            region=args.region,
+            supply_type=args.supply_type,
+            as_of=date.fromisoformat(args.as_of) if args.as_of else None,
+            max_pages=args.max_pages,
+            offline=args.offline,
+            fixture_path=args.fixture,
+            dry_run=args.dry_run,
+            deliver=deliver if args.notify is not None else None,
+        )
+    print(json.dumps(result, indent=2, ensure_ascii=False), flush=True)
+    return int(any(not item["ok"] for item in result.get("notifications", {}).values()))
+
+
+def _watch(args):
+    if args.interval_seconds <= 0:
+        raise ValueError("조회 간격은 양수여야 합니다.")
+    if args.once:
+        return _notice_cycle(args)
+    if args.max_pages < 1:
+        raise ValueError("최대 페이지 수는 양수여야 합니다.")
+    if args.as_of:
+        date.fromisoformat(args.as_of)
+    if args.fixture is not None and not args.fixture.is_file():
+        raise ValueError("공고 스냅샷 파일을 찾을 수 없습니다.")
+    load_effective_profile(args.db, args.profile)
+    while True:
+        try:
+            if _notice_cycle(args):
+                print("일부 알림 전송 실패", file=sys.stderr)
+        except Exception:
+            print("공고 조회 또는 알림 처리 실패", file=sys.stderr)
+        time.sleep(args.interval_seconds)
+
+
 def main():
     load_dotenv(Path.cwd() / ".env", override=False, interpolate=False)
     args = parser().parse_args()
-    workflow = Workflow(args.db, args.port)
     try:
+        if args.command == "watch":
+            return _watch(args)
+        if args.command in {"fetch-notices", "notify-test"}:
+            return _notice_cycle(args)
+        workflow = Workflow(args.db, args.port)
         if args.command == "serve-mock":
             serve(args.port, args.receipts)
             return 0
@@ -171,18 +230,6 @@ def main():
             if not args.json:
                 print(formatter(result))
                 return 0
-        elif args.command == "fetch-notices":
-            as_of = date.fromisoformat(args.as_of) if args.as_of else None
-            result = fetch_and_match_notices(
-                args.db,
-                args.profile,
-                region=args.region,
-                supply_type=args.supply_type,
-                as_of=as_of,
-                max_pages=args.max_pages,
-                offline=args.offline,
-                fixture_path=args.fixture,
-            )
         else:
             result = workflow.trace(args.id)
         print(json.dumps(result, indent=2, ensure_ascii=False))

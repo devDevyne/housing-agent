@@ -6,7 +6,8 @@ import sqlite3
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import closing
+from collections.abc import Callable
+from contextlib import closing, contextmanager
 from datetime import date, datetime
 from pathlib import Path
 from typing import Literal
@@ -323,6 +324,43 @@ def _matches_filters(
     return notice.schedule_status(as_of) != "closed"
 
 
+@contextmanager
+def _seen_db(path: Path, *, write: bool):
+    if str(path) != ":memory:":
+        if write:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        elif not path.exists():
+            yield None
+            return
+    with closing(sqlite3.connect(path, timeout=30)) as db, db:
+        db.row_factory = sqlite3.Row
+        if write:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(SEEN_NOTICES_SCHEMA)
+        elif not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='seen_notices'"
+        ).fetchone():
+            yield None
+            return
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(seen_notices)")}
+        if write and "schedule_status" not in columns:
+            db.execute("ALTER TABLE seen_notices ADD COLUMN schedule_status TEXT")
+        yield db
+
+
+def _save_seen(db, entries):
+    now = datetime.now(KST).isoformat()
+    db.executemany(
+        """INSERT INTO seen_notices
+           (notice_key, status, opens_on, closes_on, schedule_status, first_seen_at, last_seen_at)
+           VALUES (:notice_key, :status, :opens_on, :closes_on, :schedule_status, :now, :now)
+           ON CONFLICT(notice_key) DO UPDATE SET
+               status=excluded.status, opens_on=excluded.opens_on, closes_on=excluded.closes_on,
+               schedule_status=excluded.schedule_status, last_seen_at=excluded.last_seen_at""",
+        (dict(entry, now=now) for entry in entries),
+    )
+
+
 def fetch_and_match_notices(
     db_path: Path,
     profile_path: Path,
@@ -335,8 +373,14 @@ def fetch_and_match_notices(
     fixture_path: Path | None = None,
     service_key: str | None = None,
     endpoint_url: str | None = None,
+    dry_run: bool = False,
+    deliver: Callable[[list[dict]], dict] | None = None,
 ) -> dict:
-    """Fetch public notices (live or offline fixture), match user filters, and track alerts."""
+    """Fetch public notices (live or offline fixture), match user filters, and track alerts.
+
+    A deliver callback is invoked even for dry_run=True and must itself honor
+    dry-run mode by skipping external sends.
+    """
     effective_as_of = as_of or datetime.now(KST).date()
     profile = load_effective_profile(db_path, profile_path)
     if region is not None:
@@ -372,95 +416,43 @@ def fetch_and_match_notices(
         )
     ]
 
-    now_iso = datetime.now(KST).isoformat()
     matched_entries = []
     new_alerts = []
-    if str(db_path) != ":memory:":
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(db_path, timeout=30)) as db:
-        db.row_factory = sqlite3.Row
-        db.executescript(SEEN_NOTICES_SCHEMA)
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            columns = {
-                row["name"]
-                for row in db.execute("PRAGMA table_info(seen_notices)").fetchall()
-            }
-            if "schedule_status" not in columns:
-                db.execute(
-                    "ALTER TABLE seen_notices ADD COLUMN schedule_status TEXT"
-                )
-            for notice in matched:
-                opens_iso = notice.opens_on.isoformat() if notice.opens_on else None
-                closes_iso = notice.closes_on.isoformat() if notice.closes_on else None
-                current_schedule = notice.schedule_status(effective_as_of)
+    immediate = not dry_run and deliver is None
+    with _seen_db(db_path, write=immediate) as db:
+        for notice in matched:
+            entry = notice.model_dump(mode="json")
+            entry["schedule_status"] = notice.schedule_status(effective_as_of)
+            saved = None
+            if db is not None:
                 saved = db.execute(
-                    "SELECT status, opens_on, closes_on, schedule_status FROM seen_notices WHERE notice_key = ?",
-                    (notice.notice_key,),
+                    "SELECT * FROM seen_notices WHERE notice_key = ?", (notice.notice_key,)
                 ).fetchone()
-                if saved is None:
-                    alert_type = (
-                        "correction"
-                        if (notice.before_pblanc_id or notice.status == "정정공고")
-                        else "new"
-                    )
-                    db.execute(
-                        """INSERT INTO seen_notices
-                           (notice_key, status, opens_on, closes_on, schedule_status, first_seen_at, last_seen_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                        (
-                            notice.notice_key,
-                            notice.status,
-                            opens_iso,
-                            closes_iso,
-                            current_schedule,
-                            now_iso,
-                            now_iso,
-                        ),
-                    )
-                elif (
-                    saved["status"],
-                    saved["opens_on"],
-                    saved["closes_on"],
-                ) != (notice.status, opens_iso, closes_iso):
-                    alert_type = "updated"
-                    db.execute(
-                        """UPDATE seen_notices
-                           SET status = ?, opens_on = ?, closes_on = ?, schedule_status = ?, last_seen_at = ?
-                           WHERE notice_key = ?""",
-                        (
-                            notice.status,
-                            opens_iso,
-                            closes_iso,
-                            current_schedule,
-                            now_iso,
-                            notice.notice_key,
-                        ),
-                    )
-                else:
-                    alert_type = (
-                        "opened"
-                        if (
-                            saved["schedule_status"] == "before_open"
-                            and current_schedule == "open"
-                        )
-                        else "seen"
-                    )
-                    db.execute(
-                        "UPDATE seen_notices SET schedule_status = ?, last_seen_at = ? WHERE notice_key = ?",
-                        (current_schedule, now_iso, notice.notice_key),
-                    )
+            if saved is None:
+                correction = notice.before_pblanc_id or notice.status == "정정공고"
+                alert_type = "correction" if correction else "new"
+            elif any(saved[key] != entry[key] for key in ("status", "opens_on", "closes_on")):
+                alert_type = "updated"
+            elif dict(saved).get("schedule_status") == "before_open" and entry["schedule_status"] == "open":
+                alert_type = "opened"
+            else:
+                alert_type = "seen"
+            entry["alert_type"] = alert_type
+            matched_entries.append(entry)
+            if alert_type != "seen":
+                new_alerts.append(entry)
+        if immediate:
+            _save_seen(db, matched_entries)
 
-                entry = {
-                    **notice.model_dump(mode="json"),
-                    "schedule_status": current_schedule,
-                    "alert_type": alert_type,
-                }
-                matched_entries.append(entry)
-                if alert_type != "seen":
-                    new_alerts.append(entry)
+    notifications = None
+    if deliver is not None:
+        notifications = deliver(new_alerts)
+        if not dry_run and (not new_alerts or any(item.get("ok") for item in notifications.values())):
+            with _seen_db(db_path, write=True) as db:
+                _save_seen(db, matched_entries)
 
     return {
+        **({"notifications": notifications} if notifications is not None else {}),
         "source": "offline-fixture" if use_offline else "hwspr02-live",
         "as_of": effective_as_of.isoformat(),
         "filters": {
