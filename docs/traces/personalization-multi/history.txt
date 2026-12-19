@@ -1,0 +1,18 @@
+이벤트
+  event_id=published-v1
+    event_type=notice.published  |  event_time=2026-12-21T11:00:00+09:00
+    outcome=propose  |  duplicate_count=0
+    notice_ids=['lh-bucheon-20261207-sangdong']
+  event_id=published-gwangmyeong-v1
+    event_type=notice.published  |  event_time=2026-12-21T11:01:00+09:00
+    outcome=propose  |  duplicate_count=0
+    notice_ids=['lh-gwangmyeong-20261215-demo']
+  event_id=bump-budget-multi
+    event_type=profile.updated  |  event_time=2026-12-21T11:02:00+09:00
+    outcome=propose  |  duplicate_count=0
+    notice_ids=['lh-bucheon-20261207-sangdong', 'lh-gwangmyeong-20261215-demo']
+신청서
+  draft_id=9ea8871a-0b0c-4782-9ef4-2fcca12c9bbb
+    event_id=published-v1  |  notice_id=lh-bucheon-20261207-sangdong
+    housing_type=26A  |  status=rejected
+    receipt=-  |  next_command=housing-agent trace published-v1

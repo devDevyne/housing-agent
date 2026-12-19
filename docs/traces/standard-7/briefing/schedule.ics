@@ -1,0 +1,45 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//housing-agent//apply-briefing//KO
+CALSCALE:GREGORIAN
+BEGIN:VEVENT
+UID:lh-bucheon-20261207-sangdong-v1-1@housing-agent
+DTSTAMP:20261221T020100Z
+DTSTART:20261221T010000Z
+DTEND:20261223T070000Z
+SUMMARY:부천상동 행복주택 인터넷 접수기간
+DESCRIPTION:부천상동 행복주택 16A형 · 공고 lh-bucheon-20261207-
+ sangdong v1 · 2026-12-21 10:00 (KST) ~ 2026-12-23 16:00 (KST) · 근거 1
+ 5쪽 · 출처 https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421
+END:VEVENT
+BEGIN:VEVENT
+UID:lh-bucheon-20261207-sangdong-v1-2@housing-agent
+DTSTAMP:20261221T020100Z
+DTSTART:20270107T050000Z
+DTEND:20270107T060000Z
+SUMMARY:부천상동 행복주택 서류제출대상자 발표
+DESCRIPTION:부천상동 행복주택 16A형 · 공고 lh-bucheon-20261207-
+ sangdong v1 · 2027-01-07 14:00 (KST) · 근거 15쪽 · 출처 https://ap
+ ply.lh.or.kr/lhapply/lhFile.do?fileid=69791421
+END:VEVENT
+BEGIN:VEVENT
+UID:lh-bucheon-20261207-sangdong-v1-3@housing-agent
+DTSTAMP:20261221T020100Z
+DTSTART;VALUE=DATE:20270107
+DTEND;VALUE=DATE:20270114
+SUMMARY:부천상동 행복주택 서류접수기간
+DESCRIPTION:부천상동 행복주택 16A형 · 공고 lh-bucheon-20261207-
+ sangdong v1 · 2027-01-07 ~ 2027-01-13 · 근거 15쪽 · 출처 https://a
+ pply.lh.or.kr/lhapply/lhFile.do?fileid=69791421
+END:VEVENT
+BEGIN:VEVENT
+UID:lh-bucheon-20261207-sangdong-v1-4@housing-agent
+DTSTAMP:20261221T020100Z
+DTSTART:20270514T050000Z
+DTEND:20270514T060000Z
+SUMMARY:부천상동 행복주택 당첨자 발표
+DESCRIPTION:부천상동 행복주택 16A형 · 공고 lh-bucheon-20261207-
+ sangdong v1 · 2027-05-14 14:00 (KST) · 근거 15쪽 · 출처 https://ap
+ ply.lh.or.kr/lhapply/lhFile.do?fileid=69791421
+END:VEVENT
+END:VCALENDAR

@@ -1,0 +1,27 @@
+프로필
+  target_regions=['부천시']
+    preference_priority=min_deposit  |  max_deposit_won=50000000
+    max_rent_won=230000  |  minimum_area_type=16
+    missing_checks=[]
+공고
+  notice_id=lh-bucheon-20261207-sangdong
+    version=2  |  complex_name=부천상동 행복주택
+    latest_event=after-close  |  latest_outcome=silent
+    application_window=closed  |  updated_at=2026-12-23T16:01:00+09:00
+    next_command=housing-agent trace income-restored
+신청서
+  draft_id=e1b61435-4231-402d-a094-9e31ba5fdc68
+    event_id=budget-increased  |  notice_id=lh-bucheon-20261207-sangdong
+    housing_type=16A  |  status=superseded
+    receipt=-  |  next_command=housing-agent trace budget-increased
+  draft_id=cf0cd1d8-6da8-47f3-92e8-3f39a1343210
+    event_id=correction-v2  |  notice_id=lh-bucheon-20261207-sangdong
+    housing_type=16A  |  status=rejected
+    receipt=-  |  next_command=housing-agent trace correction-v2
+  draft_id=b760210d-4474-4a9b-bb2f-7299be8806c6
+    event_id=income-restored  |  notice_id=lh-bucheon-20261207-sangdong
+    housing_type=16A  |  status=submitted
+    receipt=MOCK-C0648D134F04  |  next_command=housing-agent trace income-restored
+신청서 상태 집계
+  rejected=1
+    submitted=1  |  superseded=1

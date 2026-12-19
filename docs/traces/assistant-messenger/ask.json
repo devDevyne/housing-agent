@@ -1,0 +1,55 @@
+[
+  {
+    "question": "보증금 3천만 원으로 낮추면 월세 얼마야?",
+    "response": {
+      "intent": "conversion_quote",
+      "text": "16A형 보증금 29,844,000원 / 월세 223,513원 (3쪽, 5쪽)\n실제 계약 전환이율·금액은 계약 시점의 LH 공고를 따릅니다. 참고용 모의 계산입니다.",
+      "filter_reasons": [],
+      "quote": {
+        "available": true,
+        "housing_type": "16A",
+        "unit_won": 1000000,
+        "target_deposit_won": 30000000,
+        "target_rent_won": null,
+        "step": -14,
+        "clamped": false,
+        "bounds": {
+          "min_step": -26,
+          "max_step": 21,
+          "minimum_deposit": {
+            "deposit_won": 17844000,
+            "rent_won": 258513,
+            "deposit_delta_won": -26000000,
+            "rent_delta_won": 75833
+          },
+          "maximum_deposit": {
+            "deposit_won": 64844000,
+            "rent_won": 77680,
+            "deposit_delta_won": 21000000,
+            "rent_delta_won": -105000
+          }
+        },
+        "deposit_won": 29844000,
+        "rent_won": 223513,
+        "deposit_delta_won": -14000000,
+        "rent_delta_won": 40833,
+        "evidence_pages": [
+          3,
+          5
+        ]
+      }
+    }
+  },
+  {
+    "question": "제출서류 알려줘",
+    "response": {
+      "intent": "notice_qa",
+      "text": "발급·제출 조건: 공고일 2026-12-07 이후 발급분, 온라인 MY서비스 또는 등기우편 제출 (16쪽)\n개인정보 수집·이용·제공 동의서 (16쪽)\n주민등록표등본 (16쪽)\n주민등록표초본 (16쪽)\n가족관계증명서(상세) (16쪽)\n소득·재직 증빙서류(소득 있는 청년) (16쪽)\n주택청약종합저축 가입사실증명서(입주 전, 9쪽 연계) (16쪽)\nhttps://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421",
+      "filter_reasons": [],
+      "notice_id": "lh-bucheon-20261207-sangdong",
+      "evidence_pages": [
+        16
+      ]
+    }
+  }
+]
