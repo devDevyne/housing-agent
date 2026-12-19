@@ -12,6 +12,7 @@ dependencies = [
     "langchain-openai>=1,<2",
     "langchain-openrouter>=0.1,<2",
     "pydantic>=2,<3",
+    "pynacl>=1.6.2",
     "python-dotenv>=1,<2",
 ]
 

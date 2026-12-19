@@ -124,6 +124,12 @@ def parser():
         if mode == "ask":
             command.add_argument("query")
             command.add_argument("--json", action="store_true")
+    bot = commands.add_parser("bot", help="메신저에서 상담 및 모의 접수")
+    bot.add_argument("transport", choices=("telegram", "webhooks"))
+    bot.add_argument("--profile", type=Path, default=Path("examples/profile.json"))
+    bot.add_argument("--online", action="store_true", help="LLM 주제 분류와 실시간 공고 조회 사용")
+    bot.add_argument("--model", default=os.getenv("HOUSING_AGENT_MODEL", "openai:gpt-4.1-mini"))
+    bot.add_argument("--listen-port", type=int, default=8080)
     server = commands.add_parser("serve-mock", help="루프백에서만 모의 접수 서버 실행")
     server.add_argument(
         "--receipts", type=Path, default=Path(".housing-receipts.sqlite")
@@ -185,6 +191,10 @@ def main():
         if args.command in {"fetch-notices", "notify-test"}:
             return _notice_cycle(args)
         workflow = Workflow(args.db, args.port)
+        if args.command == "bot":
+            from housing_agent.bots import run
+
+            return run(workflow, args)
         if args.command == "serve-mock":
             serve(args.port, args.receipts)
             return 0

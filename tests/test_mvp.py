@@ -3202,6 +3202,7 @@ def test_offline_ask_cli_grounded_intents(tmp_path, monkeypatch, capsys):
         ("대학생 임대조건?", "notice_qa", "근거를 확인할 수 없습니다"),
         ("전환이율?", "notice_qa", "5쪽"),
         ("반려동물 가능해?", "notice_qa", "근거를 확인할 수 없습니다"),
+        ("실시간 공고 목록 보여줘", "fetch_and_match_notices", "조건에 맞는 공고"),
         ("부천 공고 다시 찾아줘", "fetch_and_match_notices", "조건에 맞는 공고"),
         ("서울 공고 찾아줘", "fetch_and_match_notices", "조건에 맞는 공고 0건"),
         ("조건에 맞는 공고 찾아줘", "fetch_and_match_notices", "조건에 맞는 공고"),
@@ -3217,6 +3218,66 @@ def test_offline_ask_cli_grounded_intents(tmp_path, monkeypatch, capsys):
         assert expected in response["text"], response
     assert not any(ev["event_type"] == "profile.updated" and ev["event_id"] != "budget-increased" for ev in agent.history()["events"])
     assert (tmp_path / "out" / "briefing.md").exists()
+
+
+@pytest.mark.parametrize(
+    "supply_type",
+    ["all", "행복주택", "매입임대", "전세임대", "국민임대", "영구임대", "통합공공임대"],
+)
+def test_offline_ask_cli_fetch_supply_type(tmp_path, monkeypatch, capsys, supply_type):
+    from housing_agent import assistant
+
+    def fetch_notices(db_path, profile_path, **kwargs):
+        assert kwargs == {
+            "region": "서울", "supply_type": supply_type, "offline": True, "dry_run": True,
+        }
+        return {"matched_notices": [], "matched_count": 0}
+
+    monkeypatch.setattr(assistant, "fetch_and_match_notices", fetch_notices)
+    supply_filter = "" if supply_type == "all" else f"{supply_type} "
+    response = run_cli(
+        monkeypatch, capsys, tmp_path / "state.sqlite", "ask",
+        f"서울 {supply_filter}공고 목록 보여줘", "--offline", "--json",
+        "--profile", str(EXAMPLES / "profile.json"),
+    )
+    assert response["intent"] == "fetch_and_match_notices"
+
+
+def test_ask_cli_summarizes_unique_notices(tmp_path, monkeypatch, capsys):
+    from housing_agent import assistant
+
+    url = "https://apply.lh.or.kr/lhapply/lhFile.do?fileid=1"
+    rows = [
+        {
+            "pblanc_id": f"notice-{index}",
+            "title": f"모집 공고 {index}",
+            "district": "강남구",
+            "schedule_status": "open",
+            "detail_url": url if index == 1 else "",
+            "myhome_url": "",
+        }
+        for index in range(1, 8)
+    ]
+    rows.insert(1, {**rows[0], "district": "서초구", "detail_url": "https://example.com"})
+    monkeypatch.setattr(
+        assistant, "fetch_and_match_notices",
+        lambda *args, **kwargs: {"matched_notices": rows, "matched_count": len(rows)},
+    )
+
+    response = run_cli(
+        monkeypatch, capsys, tmp_path / "state.sqlite", "ask",
+        "서울 공고 목록 보여줘", "--offline", "--json",
+        "--profile", str(EXAMPLES / "profile.json"),
+    )
+
+    assert response["text"].splitlines() == [
+        "조건에 맞는 공고 7건",
+        "모집 공고 1 (강남구, open, 서초구)",
+        url,
+        *(f"모집 공고 {index} (강남구, open)" for index in range(2, 6)),
+        "외 2건",
+    ]
+    assert response["matched_count"] == len(response["notices"]) == 8
 
 
 def test_assistant_checks_legacy_artifacts_before_creating_draft(tmp_path):
@@ -3927,3 +3988,20 @@ def test_watch_static_errors(options, tmp_path, monkeypatch):
         "housing-agent", "watch", "--offline", "--db", str(tmp_path / "w.sqlite"), *options,
     ])
     assert cli.main() == 1
+
+
+def test_bot_approval_isolated_by_channel_and_sender(tmp_path, submission_server, monkeypatch):
+    from housing_agent.bots import Bot
+
+    for name in ("SLACK", "TELEGRAM", "DISCORD"):
+        monkeypatch.setenv(f"HOUSING_AGENT_{name}_ALLOWLIST", "1, 2")
+    agent = workflow.Workflow(tmp_path / "state.sqlite", submission_server[0])
+    propose(agent)
+    bot = Bot(agent, EXAMPLES / "profile.json")
+    bot.reply("telegram", "1", "신청할래")
+    assert "승인 확인" in bot.reply("telegram", "1", "승인해줘")
+    for channel, user in (("telegram", "2"), ("discord", "1"), ("slack", "1")):
+        assert "먼저" in bot.reply(channel, user, "승인 확인")
+    assert agent.status()["drafts"][0]["status"] == "awaiting_approval"
+    assert "MOCK-" in bot.reply("telegram", "1", "승인 확인")
+    assert "먼저" in bot.reply("telegram", "1", "승인 확인")
