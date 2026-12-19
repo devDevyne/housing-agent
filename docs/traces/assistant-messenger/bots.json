@@ -1,0 +1,47 @@
+[
+  {
+    "channel": "slack",
+    "http": 200,
+    "response": {
+      "response_type": "ephemeral",
+      "text": "저장된 공고 1건\nlh-bucheon-20261207-sangdong · 부천상동 행복주택 · open",
+      "mrkdwn": false
+    },
+    "question": "상태"
+  },
+  {
+    "channel": "discord",
+    "http": 200,
+    "response": {
+      "type": 4,
+      "data": {
+        "content": "저장된 공고 1건\nlh-bucheon-20261207-sangdong · 부천상동 행복주택 · open",
+        "flags": 64,
+        "allowed_mentions": {
+          "parse": []
+        }
+      }
+    },
+    "question": "상태"
+  },
+  {
+    "channel": "telegram",
+    "response": "저장된 공고 1건\nlh-bucheon-20261207-sangdong · 부천상동 행복주택 · open",
+    "question": "상태"
+  },
+  {
+    "channel": "slack",
+    "http": 200,
+    "response": {
+      "response_type": "ephemeral",
+      "text": "발급·제출 조건: 공고일 2026-12-07 이후 발급분, 온라인 MY서비스 또는 등기우편 제출 (16쪽)\n개인정보 수집·이용·제공 동의서 (16쪽)\n주민등록표등본 (16쪽)\n주민등록표초본 (16쪽)\n가족관계증명서(상세) (16쪽)\n소득·재직 증빙서류(소득 있는 청년) (16쪽)\n주택청약종합저축 가입사실증명서(입주 전, 9쪽 연계) (16쪽)\nhttps://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791421",
+      "mrkdwn": false
+    },
+    "question": "제출서류 알려줘",
+    "online": true,
+    "mock_model_input": [
+      "공개 주제 키워드 서류, 제출서류"
+    ],
+    "mock_topic": "documents"
+  }
+]

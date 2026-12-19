@@ -6,11 +6,13 @@ LH 행복주택 청년 공고가 들어오면 공고 원문과 신청자의 조�
 
 ## 해커톤 제출물
 
+기준 커밋 `c496441`에서 테스트 208건을 통과했습니다. 영상 후반부에서는 자연어 견적, 중복 알림 방지, 세 메신저의 상태 조회, Slack 공고 질의와 2단계 모의 접수를 보여 줍니다. [봇 응답 기록](docs/traces/assistant-messenger/bots.json)은 루프백 서버와 모의 모델로 생성했습니다.
+
 2026 LangChain Personal Agent Hackathon · Team Devyne
 
 [제출 보고서 PDF](docs/submission/housing-agent-submission.pdf) · [Markdown 원본](docs/submission/housing-agent-submission.md) · [데모 영상](docs/submission/demo.mp4) · [실행 기록과 신청 브리핑](docs/traces/)
 
-[자연어 견적·공고 Q&A·2단계 승인·주기적 메신저 알림 실행 기록](docs/traces/assistant-messenger/README.md)
+[자연어 견적·공고 Q&A·2단계 승인·주기적 알림·양방향 봇 실행 기록](docs/traces/assistant-messenger/README.md)
 
 ## 실행하기
 

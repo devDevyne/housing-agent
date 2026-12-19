@@ -10,13 +10,29 @@
 
 | 실행 기록 | 실모델 검토 | 오프라인 테스트 |
 | --- | --- | --- |
-| 10건 | 7회 | 186 passed |
+| 10건 | 7회 | 208 passed |
 
 ### 제출 기준
 
-- **Team Devyne** · 2026-12-11 `487efba` ~ 2026-12-15 `5edc3f5` · PR #9–#22
+- **Team Devyne** · 2026-12-11 `487efba` ~ 2026-12-19 `c496441` · PR #31 반영
 - **개발 기여** · 기존 코드 0% · 해커톤 기간 중 프로젝트 코드 100% 신규 구현
-- **품질 확인** · `uv run pytest -q` · 기준 커밋 `1d23cb7`
+- **품질 확인** · `uv run pytest -q` · 기준 커밋 `c496441`
+
+### 메신저에서 “제출서류 알려줘”라고 물으면
+
+Telegram 개인 채팅은 `bot telegram`으로 새 메시지를 확인합니다. Slack과 Discord는 `bot webhooks`로 서명된 요청을 받습니다. 세 채널에서 “상태”를 보내자 부천상동 공고 1건이 접수 중으로 표시됐습니다.
+
+| Slack 온라인 질의 시연 | 처리 결과 |
+| --- | --- |
+| “제출서류 알려줘” | 공개 키워드 ‘서류, 제출서류’로 주제 분류 |
+| 모의 모델의 응답 | `documents` · 저장된 공고 16쪽 조회 |
+| 신청자가 받은 답변 | 주민등록표등본·가족관계증명서 등과 원문 링크 |
+
+봇은 기본적으로 로컬 자료를 사용합니다. `--online`을 켜면 저장된 공고 질문은 공개 키워드로 분류하고, 공고 목록은 공공데이터 API에서 조회합니다. 목록을 물어봐도 새 공고 알림은 유지됩니다.
+
+승인 확인은 같은 플랫폼과 계정에서 바로 다음 메시지로 받습니다. 같은 DB를 쓰는 허용 계정은 신청서와 변경 권한을 공유하므로 신청자별로 DB와 봇을 분리합니다.
+
+[세 채널 모의 응답](../traces/assistant-messenger/bots.json) · [봇 구현](../../src/housing_agent/bots.py)
 
 [github.com/devDevyne/housing-agent](https://github.com/devDevyne/housing-agent) · [데모 영상](demo.mp4) · [실행 기록](../traces/)
 
@@ -269,7 +285,7 @@ uv sync --locked
 uv run pytest -q
 ```
 
-기준 커밋에서 186건이 통과했습니다. 스크립트 응답으로 Deep Agents의 도구 실행을 확인하고 로컬 HTTP 서버로 응답 유실과 재시도, 오래된 승인 차단을 검증합니다.
+기준 커밋에서 208건이 통과했습니다. 스크립트 응답으로 Deep Agents의 도구 실행을 확인하고 로컬 HTTP 서버로 응답 유실과 재시도, 오래된 승인 차단을 검증합니다.
 
 ### 02　키 없이 제안과 모의 접수 확인
 
@@ -307,14 +323,14 @@ uv run housing-agent --db .openrouter.sqlite export-traces --out tmp/traces
 
 ## 직접 만든 범위와 아직 남은 한계
 
-Team Devyne는 2026년 12월 11일 첫 커밋 `487efba`부터 15일 최초 제출 범위 `5edc3f5`까지 프로젝트 코드를 새로 작성했습니다. 이 개정판은 #24 자연어 CLI와 #25 메신저 알림을 포함한 19일 검증 기준 `1d23cb7`을 반영합니다. 이전 프로젝트에서 가져온 코드는 없습니다.
+Team Devyne는 2026년 12월 11일 첫 커밋 `487efba`부터 15일 최초 제출 범위 `5edc3f5`까지 프로젝트 코드를 새로 작성했습니다. 이 개정판은 #24 자연어 CLI와 #25 메신저 알림, #29 양방향 봇과 온라인 공고 질의를 포함한 19일 검증 기준 `c496441`을 반영합니다. 이전 프로젝트에서 가져온 코드는 없습니다.
 
 ### 신규 구현과 외부 자료
 
 | 구분 | 범위 |
 | --- | --- |
-| 신규 구현 100% | `src/housing_agent/*.py` 10개 파일 4,293줄(`wc -l` 기준)에 공고 수집·검토·산출물·승인·모의 서버·CLI 구현 |
-| 신규 테스트 | `tests/test_mvp.py` 3,929줄(`wc -l` 기준) · 도구 실행, 예산, 정정, 승인, 입력 보호 등 |
+| 신규 구현 100% | `src/housing_agent/*.py` 11개 파일 4,601줄(`wc -l` 기준)에 공고 수집·검토·산출물·승인·모의 서버·CLI·봇 구현 |
+| 신규 테스트 | `tests/*.py` 2개 파일 4,266줄(`wc -l` 기준) · 도구 실행, 예산, 정정, 승인, 입력 보호 등 |
 | 공개 소프트웨어 | Python, uv, SQLite, Pydantic v2, pytest, deepagents, LangChain, langchain-openai, langchain-openrouter |
 | 외부 자료와 서비스 | 마이홈포털 HWSPR02, LH 부천시 공고 PDF 발췌문, OpenRouter 모델 호출. OpenAI와 LangSmith는 선택 연동 |
 
@@ -330,4 +346,4 @@ Team Devyne는 2026년 12월 11일 첫 커밋 `487efba`부터 15일 최초 제�
 2. **접수 경계** · 본인 인증·전자서명·CAPTCHA가 필요한 LH 실접수는 공식 URL로 안내합니다. 로컬 모의 접수만 지원하며 공식 절차 확인 후 연동 가능성을 검토합니다.
 3. **공급 유형** · 미혼·무자녀 1인 청년 일반공급만 다룹니다. 다른 계층은 별도 자격표와 회귀 사례를 확보한 뒤 확대할 계획입니다.
 
-[LH 공개 원문](https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69791861) · [검증 기준 커밋](https://github.com/devDevyne/housing-agent/commit/1d23cb7) · [가상 입력과 검토 결과](../traces/standard-7/traces.json)
+[LH 공개 원문](https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69792081) · [검증 기준 커밋](https://github.com/devDevyne/housing-agent/commit/c496441) · [가상 입력과 검토 결과](../traces/standard-7/traces.json)
