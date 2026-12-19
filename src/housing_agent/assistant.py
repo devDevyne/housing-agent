@@ -56,7 +56,7 @@ APPLY_COMMAND = (
 )
 CONVERSION_CUE = re.compile(r"전환|환산|목표|target_|견적|맞추|이면|하면|낮추면|올리면|줄이면|얼마", re.I)
 REGION_STOPWORDS = frozenset({
-    "새", "신규", "맞는", "조건에", "전체", "최근", "다시", "행복주택", "공공주택", "청년", "저장된", "현재",
+    "새", "신규", "맞는", "조건에", "전체", "최근", "최신", "실시간", "지금", "다시", "행복주택", "공공주택", "청년", "저장된", "현재",
 })
 
 
@@ -382,13 +382,17 @@ class Assistant:
                 event_id=result["event_id"], event_time=result["event_time"], outcome=outcome,
             )
         if re.search(
+            r"공고(?:를|들)?\s*(?:목록|리스트|보여)|(?:최신|실시간)\s*(?:모집)?공고|list notices|"
             r"공고.*(?:찾아|검색|조회|추천)|새\s*공고|fetch(?:_and_match_notices)?|(?:새|신규|맞는|추가)\s*(?:모집)?공고.*(?:있|알려|보여)",
             query,
             re.I,
         ):
-            region = _extract_fetch_region(safe_query)
+            supply_type = re.search(r"행복주택|매입임대|전세임대|국민임대|영구임대|통합공공임대", safe_query)
+            region_query = safe_query.replace(supply_type[0], "") if supply_type else safe_query
+            region = _extract_fetch_region(region_query)
             result = fetch_and_match_notices(
-                Path(self.workflow.path), self.profile_path, region=region, offline=self.offline
+                Path(self.workflow.path), self.profile_path, region=region,
+                supply_type=supply_type[0] if supply_type else "all", offline=self.offline, dry_run=True,
             )
             notices = [
                 {key: row[key] for key in ("pblanc_id", "title", "detail_url", "myhome_url", "schedule_status")}
@@ -400,14 +404,25 @@ class Assistant:
                 for key in ("detail_url", "myhome_url")
                 if row[key] and is_allowed_notice_url(row[key], profile)
             )
-            text = [f"조건에 맞는 공고 {len(notices)}건"]
-            for row in notices:
-                safe_links = [
-                    row[key]
-                    for key in ("detail_url", "myhome_url")
-                    if row[key] and is_allowed_notice_url(row[key], profile)
-                ]
-                text += [row["title"], *safe_links]
+            grouped = {}
+            for row in result["matched_notices"]:
+                notice = grouped.setdefault(
+                    row["pblanc_id"], {"title": row["title"], "details": {}, "links": {}},
+                )
+                for key in ("district", "schedule_status"):
+                    if value := row.get(key):
+                        notice["details"][value] = None
+                for key in ("detail_url", "myhome_url"):
+                    if (url := row[key]) and is_allowed_notice_url(url, profile):
+                        notice["links"][url] = None
+
+            text = [f"조건에 맞는 공고 {len(grouped)}건"]
+            for notice in list(grouped.values())[:5]:
+                details = ", ".join(notice["details"])
+                title = notice["title"]
+                text += [f"{title} ({details})" if details else title, *notice["links"]]
+            if len(grouped) > 5:
+                text.append(f"외 {len(grouped) - 5}건")
             return reply("fetch_and_match_notices", "\n".join(text), urls=urls, notices=notices,
                          matched_count=result["matched_count"])
         status = self.workflow.status()

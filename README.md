@@ -165,3 +165,28 @@ uv run pytest -q
 - **신청 범위**는 미혼·무자녀 1인 청년이며, 소득이 있으면 기본 임대조건 표, 월평균소득 0원이면 대학생 계층 임대조건 표가 있을 때만 제안(없으면 `clarify`)합니다. 페이지 번호가 달라도 본문 역할(임대조건·자격·일정·전환·서류)을 자동 탐지하며, 입력한 값을 공고의 해당 항목과 확인하는 사전 검토로 실제 LH의 자격 확정과 접수는 공식 절차를 따릅니다.
 - **이벤트와 접수는 데모용**입니다. 로컬 이벤트의 KST 시각으로 접수기간을 비교합니다. 일정 정정과 신청자 프로필은 가상 데이터이고, 접수번호는 로컬 서버에서 `MOCK-` 접두어로 발급됩니다.
 - **Deep Agents**는 공고 정리본과 저장된 프로필을 읽어 후보와 근거를 반환합니다. **Python과 SQLite**는 예산·일정 비교, 중복 이벤트, 신청 의사, 초안 버전과 승인 상태를 관리합니다. 실제 접수 연동에는 [LH가 허용하는 제출 및 본인 전자서명 절차](https://apply.lh.or.kr/lhapply/apply/lohScamDmg/vicPy01.do) 확인이 필요합니다.
+
+### 메신저에서 질문하고 모의 접수하기
+
+```sh
+uv run housing-agent --db tmp/demo.sqlite bot telegram
+uv run housing-agent --db tmp/demo.sqlite bot webhooks --listen-port 8080
+```
+
+봇은 기본적으로 CLI `chat --offline`과 같은 방식으로 로컬 자료와 예제 공고를 사용합니다. 모의 접수에는 별도 터미널에서 `uv run housing-agent serve-mock`을 실행하세요. 제안이 있는 DB에서 `상태` → `신청할래` → `승인해줘` 순으로 보내고 요약을 확인한 다음 같은 계정과 플랫폼에서 바로 다음 메시지로 `승인 확인`을 보내세요.
+
+`bot webhooks --online --model openai:gpt-4.1-mini` 또는 `bot telegram --online`으로 온라인 모드를 켭니다. `--model`만 지정하면 오프라인으로 유지됩니다. 저장된 공고 질문은 공개 키워드로 주제를 분류합니다. 모델에 따라 `OPENAI_API_KEY` 또는 `OPENROUTER_API_KEY`가 필요합니다.
+
+`ask`, `chat`, 봇에서 “부천 공고 목록 보여줘”를 입력하면 `fetch-notices`와 같은 조건으로 조회합니다. 온라인은 `DATA_GO_KR_SERVICE_KEY`로 공공데이터를 조회하고 오프라인은 예제 자료를 사용합니다. 대화 중 조회는 새 공고 알림을 읽음 처리하지 않습니다.
+
+환경 변수 또는 로컬 `.env`에 채널별 허용 사용자 ID를 쉼표로 구분해 설정하세요. 비어 있으면 해당 채널은 서명된 연결 확인 요청도 차단합니다.
+
+| 채널 | 허용 목록 | 추가 설정 |
+| --- | --- | --- |
+| Telegram | `HOUSING_AGENT_TELEGRAM_ALLOWLIST` | `HOUSING_AGENT_TELEGRAM_BOT_TOKEN`으로 개인 채팅만 롱폴링합니다. 기존 웹훅은 먼저 해제하세요. |
+| Slack | `HOUSING_AGENT_SLACK_ALLOWLIST` | `HOUSING_AGENT_SLACK_SIGNING_SECRET`을 설정하고 Slash Command 요청을 `/slack`으로 보냅니다. Events API의 `message.im`을 사용하려면 같은 경로와 `HOUSING_AGENT_SLACK_BOT_TOKEN` 및 `chat:write` 권한을 설정하세요. |
+| Discord | `HOUSING_AGENT_DISCORD_ALLOWLIST` | 앱의 16진수 공개키를 `HOUSING_AGENT_DISCORD_PUBLIC_KEY`에 설정하고 Interactions URL을 `/discord`로 지정하세요. 문자열 옵션 하나를 받는 명령 또는 본인 메시지 대상 명령을 사용하세요. |
+
+웹훅 서버는 127.0.0.1에 바인딩합니다. HTTPS 프록시에서 원본 POST 본문과 서명·시간 헤더를 그대로 전달하세요. Slack과 Discord는 서버 시각과 5분 넘게 차이 나는 요청을 거부합니다. 온라인 Discord는 비공개 처리 중 응답을 먼저 보내고 원본 메시지를 수정합니다. 긴 Discord 답변은 2,000자 제한에 맞춰 앞부분을 표시합니다. 같은 계정의 이전 요청이 끝난 뒤 다음 명령을 보내세요. Slack은 동기 처리하므로 지연 시 응답 제한을 넘길 수 있습니다.
+
+승인 대기 상태는 플랫폼과 사용자별로 분리하며 프로세스를 재시작하면 중복 요청 기록과 함께 사라집니다. **동일 DB의 프로필, 신청서와 변경 권한은 모든 허용 계정이 공유합니다.** 본인의 신뢰하는 계정만 등록하고 다른 신청자에게는 별도 DB와 봇을 사용하세요.
